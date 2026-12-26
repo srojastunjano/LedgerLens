@@ -1,0 +1,27 @@
+{
+ "1": {
+  "cik_str": 1652044,
+  "ticker": "GOOGL",
+  "title": "Alphabet Inc."
+ },
+ "17": {
+  "cik_str": 200406,
+  "ticker": "JNJ",
+  "title": "JOHNSON & JOHNSON"
+ },
+ "7233": {
+  "cik_str": 1181412,
+  "ticker": "SPCX",
+  "title": "SPACE EXPLORATION TECHNOLOGIES CORP"
+ },
+ "7616": {
+  "cik_str": 1652044,
+  "ticker": "GOOG",
+  "title": "Alphabet Inc."
+ },
+ "9000": {
+  "cik_str": 9999990,
+  "ticker": "FRGN",
+  "title": "FOREIGN FILER HOLDINGS LTD"
+ }
+}

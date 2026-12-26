@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<ownershipDocument>
+    <schemaVersion>X0508</schemaVersion>
+    <documentType>4</documentType>
+    <periodOfReport>2025-03-14</periodOfReport>
+    <issuer>
+        <issuerCik>0001234567</issuerCik>
+        <issuerName>ACME WIDGETS INC</issuerName>
+        <issuerTradingSymbol>ACMW</issuerTradingSymbol>
+    </issuer>
+    <reportingOwner>
+        <reportingOwnerId>
+            <rptOwnerCik>0009990002</rptOwnerCik>
+            <rptOwnerName>Okafor Dana</rptOwnerName>
+        </reportingOwnerId>
+        <reportingOwnerRelationship>
+            <isDirector>0</isDirector>
+            <isOfficer>1</isOfficer>
+            <officerTitle>VP, Operations</officerTitle>
+            <isTenPercentOwner>0</isTenPercentOwner>
+            <isOther>0</isOther>
+        </reportingOwnerRelationship>
+    </reportingOwner>
+    <nonDerivativeTable>
+    </nonDerivativeTable>
+    <derivativeTable>
+        <derivativeTransaction>
+            <securityTitle><value>Stock Option (Right to Buy)</value></securityTitle>
+            <conversionOrExercisePrice><value>18.75</value></conversionOrExercisePrice>
+            <transactionDate><value>2025-03-11</value></transactionDate>
+            <transactionCoding><transactionFormType>4</transactionFormType><transactionCode>M</transactionCode><equitySwapInvolved>0</equitySwapInvolved></transactionCoding>
+            <transactionAmounts><transactionShares><value>2000</value></transactionShares><transactionPricePerShare><value>0</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode></transactionAmounts>
+            <exerciseDate><value>2024-03-11</value></exerciseDate>
+            <expirationDate><value>2031-03-11</value></expirationDate>
+            <underlyingSecurity><underlyingSecurityTitle><value>Common Stock</value></underlyingSecurityTitle><underlyingSecurityShares><value>2000</value></underlyingSecurityShares></underlyingSecurity>
+            <postTransactionAmounts><sharesOwnedFollowingTransaction><value>6000</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+            <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </derivativeTransaction>
+        <derivativeHolding>
+            <securityTitle><value>Restricted Stock Unit</value></securityTitle>
+            <conversionOrExercisePrice><footnoteId id="F1"/></conversionOrExercisePrice>
+            <exerciseDate><footnoteId id="F1"/></exerciseDate>
+            <expirationDate><footnoteId id="F1"/></expirationDate>
+            <underlyingSecurity><underlyingSecurityTitle><value>Common Stock</value></underlyingSecurityTitle><underlyingSecurityShares><value>800</value></underlyingSecurityShares></underlyingSecurity>
+            <postTransactionAmounts><sharesOwnedFollowingTransaction><value>800</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+            <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </derivativeHolding>
+    </derivativeTable>
+    <footnotes>
+        <footnote id="F1">Each unit converts into one share of Common Stock on vesting.</footnote>
+    </footnotes>
+    <ownerSignature><signatureName>/s/ Example Signer</signatureName><signatureDate>2025-03-14</signatureDate></ownerSignature>
+</ownershipDocument>

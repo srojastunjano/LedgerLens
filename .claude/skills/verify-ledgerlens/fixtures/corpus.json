@@ -1,0 +1,17 @@
+{
+  "note": "Fictional companies and filings for offline verification runs. Seeded by `ll seed-corpus`, read by the real `process`. Nothing here is real SEC data.",
+  "companies": {
+    "NWID": {"name": "Northwind Widgets Inc", "cik": "0001900001"},
+    "KSTR": {"name": "Kestrel Aerospace Corp", "cik": "0001900002"}
+  },
+  "documents": [
+    {"file": "nwid-10k-2024.xhtml", "ticker": "NWID", "doc_type": "10-K", "published": "2025-02-20T14:00:00+00:00", "period_end": "2024-12-31", "title": "Northwind annual report 2024", "url": "https://example.test/nwid/10k-2024.htm"},
+    {"file": "nwid-10k-2025.xhtml", "ticker": "NWID", "doc_type": "10-K", "published": "2026-02-19T14:00:00+00:00", "period_end": "2025-12-31", "title": "Northwind annual report 2025", "url": "https://example.test/nwid/10k-2025.htm"},
+    {"file": "kstr-10q-2025q2.xhtml", "ticker": "KSTR", "doc_type": "10-Q", "published": "2025-08-01T14:00:00+00:00", "period_end": "2025-06-30", "title": "Kestrel quarterly report June 2025", "url": "https://example.test/kstr/10q-2025q2.htm"},
+    {"file": "nwid-4-joint.xml", "ticker": "NWID", "doc_type": "4", "published": "2026-03-02T21:30:00+00:00", "title": "Form 4 joint filing March 2", "url": "https://example.test/nwid/f4-joint.xml"},
+    {"file": "nwid-4-sale.xml", "ticker": "NWID", "doc_type": "4", "published": "2026-03-10T15:00:00+00:00", "title": "Form 4 March 10", "url": "https://example.test/nwid/f4-sale.xml"},
+    {"file": "nwid-4a-sale.xml", "ticker": "NWID", "doc_type": "4/A", "published": "2026-03-15T15:00:00+00:00", "title": "Form 4/A March 15", "url": "https://example.test/nwid/f4a-sale.xml"},
+    {"file": "nwid-4-owned.xml", "ticker": "NWID", "doc_type": "4", "published": "2026-03-20T15:00:00+00:00", "title": "Form 4 March 20", "url": "https://example.test/nwid/f4-owned.xml"},
+    {"file": "nwid-4a-owned.xml", "ticker": "NWID", "doc_type": "4/A", "published": "2026-03-22T15:00:00+00:00", "title": "Form 4/A March 22", "url": "https://example.test/nwid/f4a-owned.xml"}
+  ]
+}

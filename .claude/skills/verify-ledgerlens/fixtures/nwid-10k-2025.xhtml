@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12" xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:us-gaap="http://fasb.org/us-gaap/2025" xmlns:nwid="http://example.test/nwid/2025">
+<head><title>Northwind Widgets annual report 2025</title></head>
+<body>
+<div style="display:none"><ix:header><ix:resources>
+<xbrli:context id="c-fy25"><xbrli:entity><xbrli:identifier scheme="http://example.test">1900001</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c-fy24"><xbrli:entity><xbrli:identifier scheme="http://example.test">1900001</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c-i25"><xbrli:entity><xbrli:identifier scheme="http://example.test">1900001</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+</ix:resources></ix:header></div>
+
+<div style="font-weight:700">Item 1. Business</div>
+<p>Northwind Widgets designs widgets and sells them to retail customers across Europe.</p>
+
+<div style="font-weight:700">Item 1A. Risk Factors</div>
+<p>We buy all of our electric motors from one company. If it stopped deliveries, our factories would halt for several months.</p>
+<p>Regulators in several countries have proposed new labelling rules for toy-grade widgets, which could raise our packaging costs.</p>
+
+<div style="font-weight:700">Item 7. Management Discussion</div>
+<p>Revenue for 2024 was restated for a change in how we count returned goods.</p>
+
+<div style="font-weight:700">Item 8. Financial Statements</div>
+<table>
+<tr><td></td><td colspan="2">Year ended December 31</td></tr>
+<tr><td></td><td>2025</td><td>2024</td></tr>
+<tr><td>Revenue</td><td><ix:nonFraction name="us-gaap:Revenues" contextRef="c-fy25" unitRef="usd" decimals="-3" scale="3" format="ixt:num-dot-decimal" id="f-rev25">1,500</ix:nonFraction></td><td><ix:nonFraction name="us-gaap:Revenues" contextRef="c-fy24" unitRef="usd" decimals="-3" scale="3" format="ixt:num-dot-decimal" id="f-rev24r">1,300</ix:nonFraction></td></tr>
+<tr><td>Net loss</td><td>(<ix:nonFraction name="us-gaap:NetIncomeLoss" contextRef="c-fy25" unitRef="usd" decimals="-3" scale="3" sign="-" id="f-loss25">44</ix:nonFraction>)</td><td></td></tr>
+<tr><td>Total assets</td><td><ix:nonFraction name="us-gaap:Assets" contextRef="c-i25" unitRef="usd" decimals="-3" scale="3" format="ixt:num-dot-decimal" id="f-assets25">3,900</ix:nonFraction></td><td></td></tr>
+</table>
+</body>
+</html>

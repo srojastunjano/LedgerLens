@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:us-gaap="http://fasb.org/us-gaap/2025" xmlns:ex="http://example.com/2025">
+<head><title>mini</title></head>
+<body>
+<div style="display:none"><ix:header>
+<ix:hidden>
+<ix:nonFraction name="dei:EntityCommonStockSharesOutstanding" unitRef="shares" contextRef="c-inst" decimals="0" format="ixt:num-dot-decimal" id="hid1">1,000</ix:nonFraction>
+</ix:hidden>
+<ix:resources>
+<xbrli:context id="c-dur"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c-prev"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c-inst"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="c-seg"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">ex:MedTechMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c-typed"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:typedMember dimension="ex:SiteAxis"><ex:SiteId>42</ex:SiteId></xbrldi:typedMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+<xbrli:unit id="gbp"><xbrli:measure>iso4217:GBP</xbrli:measure></xbrli:unit>
+<xbrli:unit id="shares"><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unit>
+<xbrli:unit id="eps"><xbrli:divide><xbrli:unitNumerator><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unitNumerator><xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator></xbrli:divide></xbrli:unit>
+<xbrli:unit id="pure"><xbrli:measure>xbrli:pure</xbrli:measure></xbrli:unit>
+<xbrli:unit id="site"><xbrli:measure>ex:Site</xbrli:measure></xbrli:unit>
+</ix:resources>
+</ix:header></div>
+
+<div>UNITED STATES SECURITIES AND EXCHANGE COMMISSION</div>
+<div style="text-align:center"><a href="#toc">Table of Contents</a></div>
+
+<div id="toc"><b>Contents</b></div>
+<table>
+<tr><td>Part I</td><td></td><td></td></tr>
+<tr><td><a href="#item1">Item 1.</a></td><td><a href="#item1">Business</a></td><td>3</td></tr>
+<tr><td><a href="#item1a">Item 1A.</a></td><td><a href="#item1a">Risk Factors</a></td><td>4</td></tr>
+</table>
+<p><a href="#item2">Item 2. Properties</a> 5</p>
+
+<div style="font-weight:700">PART I. FINANCIAL INFORMATION</div>
+<div id="item1" style="font-weight:700">ITEM 1. BUSINESS</div>
+<p>We sold <ix:nonFraction name="us-gaap:Revenues" contextRef="c-dur" unitRef="usd" decimals="-5" scale="6" id="f-rev">1.2</ix:nonFraction> million of widgets. Margin was <ix:nonFraction name="ex:Margin" contextRef="c-dur" unitRef="pure" decimals="2" scale="-2">12.5</ix:nonFraction>%.</p>
+<table>
+<tr><td>&#8226;</td><td>First bullet</td></tr>
+<tr><td>&#8226;</td><td>Second bullet</td></tr>
+</table>
+<table><tr><td></td><td>Page 3</td><td></td></tr></table>
+
+<div style="font-weight:700">Item 1A. Risk Factors</div>
+<p>Risks exist.</p>
+<table><tr><td>Item 2.</td><td>Properties</td></tr></table>
+<p>We lease offices.</p>
+
+<div style="font-weight:700">Results</div>
+<table>
+<tr><td></td><td colspan="3">Year ended</td></tr>
+<tr><td></td><td colspan="3">2025</td><td colspan="3">2024</td></tr>
+<tr><td>Revenue</td><td>$</td><td><ix:nonFraction name="us-gaap:Revenues" contextRef="c-dur" unitRef="usd" decimals="-3" scale="3" format="ixt:num-dot-decimal" id="t-rev25">1,234</ix:nonFraction></td><td></td><td>$</td><td><ix:nonFraction name="us-gaap:Revenues" contextRef="c-prev" unitRef="usd" decimals="-3" scale="3" format="ixt:num-dot-decimal">1,100</ix:nonFraction></td><td></td></tr>
+<tr><td>Net loss</td><td>$</td><td>(<ix:nonFraction name="us-gaap:NetIncomeLoss" contextRef="c-dur" unitRef="usd" decimals="-3" scale="3" sign="-">56</ix:nonFraction></td><td>)</td><td>$</td><td><ix:nonFraction name="us-gaap:NetIncomeLoss" contextRef="c-prev" unitRef="usd" decimals="-3" scale="3" format="ixt:fixed-zero">&#8212;</ix:nonFraction></td><td></td></tr>
+<tr><td>Margin</td><td></td><td>12.5</td><td>%</td><td></td><td>11.0</td><td>%</td></tr>
+<tr><td>EPS</td><td>$</td><td><ix:nonFraction name="us-gaap:EarningsPerShareBasic" contextRef="c-dur" unitRef="eps" decimals="2" sign="-" format="ixt:num-comma-decimal">0,45</ix:nonFraction></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Zero dash</td><td></td><td><ix:nonFraction name="ex:Other" contextRef="c-dur" unitRef="usd" decimals="0" format="ixt:zerodash">-</ix:nonFraction></td><td></td><td></td><td></td><td></td></tr>
+</table>
+<p>Segment revenue: <ix:nonFraction name="us-gaap:Revenues" contextRef="c-seg" unitRef="usd" decimals="INF" id="f-seg">7</ix:nonFraction>. Sites: <ix:nonFraction name="ex:Sites" contextRef="c-typed" unitRef="site" decimals="0">3</ix:nonFraction>. UK: <ix:nonFraction name="ifrs-full:Revenue" contextRef="c-dur" unitRef="gbp" decimals="0">9</ix:nonFraction>.</p>
+<p>Nested: <ix:nonFraction name="ex:Outer" contextRef="c-dur" unitRef="usd" decimals="0"><ix:nonFraction name="ex:Inner" contextRef="c-dur" unitRef="usd" decimals="0">5</ix:nonFraction></ix:nonFraction> and nil <ix:nonFraction name="ex:Nil" contextRef="c-dur" unitRef="usd" xsi:nil="true"/>.</p>
+<p>Odd: <ix:nonFraction name="ex:Odd" contextRef="c-dur" unitRef="usd" decimals="0" format="ixt:num-unit-decimal" id="f-odd">3 and 4</ix:nonFraction>.</p>
+</body>
+</html>

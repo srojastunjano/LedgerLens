@@ -1,0 +1,20 @@
+{
+ "cik": "0001652044",
+ "name": "Alphabet Inc. (trimmed: no filings)",
+ "tickers": [
+  "GOOGL",
+  "GOOG"
+ ],
+ "filings": {
+  "recent": {
+   "accessionNumber": [],
+   "filingDate": [],
+   "reportDate": [],
+   "acceptanceDateTime": [],
+   "form": [],
+   "primaryDocument": [],
+   "primaryDocDescription": []
+  },
+  "files": []
+ }
+}
