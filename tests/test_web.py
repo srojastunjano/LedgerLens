@@ -8,9 +8,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from ledgerlens import web
+from ledgerlens.__main__ import main
 from ledgerlens.db import connect
 from ledgerlens.watchlist import add_company, list_watched
-from test_edgar_finder import FakeEdgar
+from test_edgar_finder import FakeEdgar, status_error
 
 EXCHANGES = {
     "fields": ["cik", "name", "ticker", "exchange"],
@@ -64,6 +65,13 @@ def test_page_is_served(site):
     assert "Ticker symbol" in site.get("/").text
 
 
+def test_the_web_command_serves_this_machine_only(monkeypatch):
+    served = {}
+    monkeypatch.setattr(web.uvicorn, "run", lambda app, **kw: served.update(kw, app=app))
+    assert main(["web"]) == 0
+    assert (served["app"], served["host"], served["port"]) == (web.app, "127.0.0.1", 8082)
+
+
 def test_adding_a_company_stores_it_and_runs_the_update(site):
     response = post(site, " jnj ")
     assert response.status_code == 200
@@ -111,12 +119,26 @@ def test_a_failed_or_missing_update_command_is_reported(site, monkeypatch):
     assert "could not start" in finished(site)["lines"][0]
 
 
+def test_each_update_shows_its_own_output_and_errors_only(site, monkeypatch):
+    monkeypatch.setattr(web, "UPDATE_COMMAND", ["/bin/sh", "-c", "echo out; echo err >&2"])
+    for _ in range(2):
+        assert web.updater.start()
+        assert finished(site)["lines"] == ["out", "err"]
+
+
 def test_sec_and_database_failures_are_plain_messages(site, monkeypatch):
     def down(*args):
         raise httpx.ConnectError("no route")
 
     monkeypatch.setattr(Edgar, "get", down)
     assert post(site).status_code == 502
+
+    def blocking(self, url):
+        raise status_error(url, 429)
+
+    monkeypatch.setattr(Edgar, "get", blocking)
+    response = post(site)
+    assert response.status_code == 502 and "blocked by SEC" in response.json()["error"]
 
     def no_database():
         raise psycopg.OperationalError("password=secret")
@@ -198,6 +220,17 @@ def stored(conn, name, files):
     return entity
 
 
+def add_document(conn, entity, name, status, indexed=False):
+    """A document with no file of its own."""
+    conn.execute(
+        "INSERT INTO documents (entity_id, source, source_doc_id, filing_ref, doc_type, url, "
+        "published_at, status, indexed_at) VALUES (%s, 'edgar', %s, 'r', '10-K', 'u', now(), %s, "
+        "CASE WHEN %s THEN now() END)",
+        (entity, name, status, indexed),
+    )
+    conn.commit()
+
+
 def counts(conn):
     found = {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in TABLES}
     conn.rollback()
@@ -209,6 +242,7 @@ def test_delete_removes_everything_of_that_company_only(site, conn):
     before = counts(conn)
     assert all(before.values())
     gone = stored(conn, "GONE", ["aa/shared.htm", "cc/gone.htm"])
+    add_document(conn, gone, "not downloaded yet", "queued")
     response = site.delete(f"/api/companies/{gone}")
     assert response.json() == {"name": "GONE", "space_freed": True}
     assert counts(conn) == before
@@ -217,6 +251,44 @@ def test_delete_removes_everything_of_that_company_only(site, conn):
     assert left == ["aa/shared.htm", "bb/keep.htm"]
     assert not web.LOCK.is_symlink()
     assert site.delete(f"/api/companies/{gone}").status_code == 404
+
+
+def test_waiting_counts_what_is_still_to_download_read_or_index(site, conn):
+    entity = stored(conn, "WAIT", [])
+    for status in ("queued", "downloaded", "parsed", "failed"):
+        add_document(conn, entity, status, status)
+    add_document(conn, entity, "done", "parsed", indexed=True)
+    (company,) = site.get("/api/status").json()["companies"]
+    assert (company["documents"], company["waiting"]) == (5, 3)
+
+
+def test_a_delete_says_when_the_space_was_not_freed(site, conn, monkeypatch):
+    entity = stored(conn, "GONE", ["cc/gone.htm"])
+    real = web.connect
+
+    def no_second_connection():
+        raise psycopg.OperationalError("gone")
+
+    def connect_once():
+        monkeypatch.setattr(web, "connect", no_second_connection)
+        return real()
+
+    monkeypatch.setattr(web, "connect", connect_once)
+    response = site.delete(f"/api/companies/{entity}")
+    assert response.json() == {"name": "GONE", "space_freed": False}
+
+
+def test_a_lock_taken_between_the_check_and_the_create_is_respected(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "LOCK", tmp_path / ".update.lock")
+
+    def another_takes_it(pid):  # asked for after the check, before the lock is created
+        web.LOCK.symlink_to("1|theirs")
+        return "now"
+
+    monkeypatch.setattr(web, "_started", another_takes_it)
+    with pytest.raises(web.UpdateRunning), web.update_lock():
+        pass
+    assert os.readlink(web.LOCK) == "1|theirs"
 
 
 def test_delete_is_refused_during_an_update_but_not_after_a_crashed_one(site, conn):

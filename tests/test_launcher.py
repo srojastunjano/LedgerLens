@@ -10,9 +10,12 @@ import shutil
 import stat
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+
+from ledgerlens import web
 
 SCRIPT = Path(__file__).resolve().parents[1] / "LedgerLens.command"
 
@@ -87,6 +90,7 @@ case "$3" in
   discover) echo "queued 2 new documents"; echo $(( $(cat "$STATE/docs") + 2 )) > "$STATE/docs" ;;
   download) echo "downloaded 2 documents" ;;
   process) echo "5 documents, 10 blocks"
+           [ -e "$STATE/holding" ] ||  # only the first run is held
            while [ -e "$STATE/hold" ]; do touch "$STATE/holding"; /bin/sleep 0.05; done ;;
   index) echo "5 documents, 9 passages" ;;
   web) [ -e "$STATE/web-broken" ] || rm -f "$STATE/web-down" ;;
@@ -272,11 +276,18 @@ def test_failing_step_does_not_stop_the_later_ones_and_hides_raw_errors(env):
     assert "SECRET-TOKEN" in env.log_text
 
 
-def test_sec_block_is_explained(env):
-    env.flag("fail-download", "blocked by SEC: 429")
+@pytest.mark.parametrize(
+    "error, sentence",
+    [
+        ("blocked by SEC: 429", "the SEC is limiting requests"),
+        ("error: SEC_USER_AGENT is not set.", "(SEC_USER_AGENT) is missing in the .env file"),
+    ],
+)
+def test_a_known_failure_is_explained(env, error, sentence):
+    env.flag("fail-download", error)
     result = env.run()
     assert result.returncode == 1
-    assert "the SEC is limiting requests" in result.stdout
+    assert sentence in result.stdout
     assert env.steps()[-2:] == ["process", "index"]
 
 
@@ -309,6 +320,63 @@ def test_second_run_at_the_same_time_is_refused(env):
             first.kill()
     assert not (env.project / "data" / ".update.lock").is_symlink()
     assert env.run().returncode == 0
+
+
+# The start time `ps` prints depends on the language and the time zone of whoever asks.
+ONE_PLACE = {"LANG": "en_GB.UTF-8", "TZ": "America/New_York"}
+ANOTHER_PLACE = {"LANG": "C", "TZ": "Asia/Tokyo"}
+
+
+def move_to(monkeypatch, place):
+    monkeypatch.delenv("LC_ALL", raising=False)
+    for name, value in place.items():
+        monkeypatch.setenv(name, value)
+
+
+@contextmanager
+def held_update(env, place):
+    """A launcher started in `place`, in the middle of its update."""
+    env.flag("hold")
+    env.env |= place
+    first = env.popen()
+    try:
+        for _ in range(200):
+            if (env.state / "holding").exists():
+                break
+            time.sleep(0.05)
+        assert (env.state / "holding").exists()
+        yield
+    finally:
+        env.unflag("hold")
+        first.communicate(timeout=60)
+
+
+def test_a_launcher_elsewhere_still_sees_the_lock(env):
+    with held_update(env, ONE_PLACE):
+        env.env |= ANOTHER_PLACE
+        assert env.run().returncode == 3
+
+
+def test_the_page_elsewhere_sees_the_lock_of_the_launcher(env, monkeypatch):
+    monkeypatch.setattr(web, "LOCK", env.project / "data" / ".update.lock")
+    with held_update(env, ONE_PLACE):
+        move_to(monkeypatch, ANOTHER_PLACE)
+        with pytest.raises(web.UpdateRunning), web.update_lock():
+            pass
+
+
+def test_a_launcher_elsewhere_sees_the_lock_of_the_page(env, monkeypatch):
+    monkeypatch.setattr(web, "LOCK", env.project / "data" / ".update.lock")
+    move_to(monkeypatch, ONE_PLACE)
+    env.env |= ANOTHER_PLACE
+    with web.update_lock():
+        assert env.run().returncode == 3
+    assert env.steps() == []
+
+
+def test_documents_marked_failed_are_counted_in_the_summary(env):
+    env.env["FAKE_FAILED"] = "3"
+    assert "Documents marked failed: 3" in env.run().stdout
 
 
 def test_stale_lock_of_a_dead_process_does_not_block(env):

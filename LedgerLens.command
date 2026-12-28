@@ -41,7 +41,8 @@ mkdir -p "$ROOT/data/logs"
 # The lock is a symlink holding "pid|start time of that process": creating it is atomic, and a
 # crashed run (dead pid, or a pid reused later by another process) never blocks the next one.
 LOCK="$ROOT/data/.update.lock"
-proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
+# The time is read in one fixed language and zone, or a live lock could look stale (web.py too).
+proc_start() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 MY_LOCK="$$|$(proc_start $$)"
 HAVE_LOCK=0
 

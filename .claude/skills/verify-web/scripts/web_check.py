@@ -134,8 +134,9 @@ def listen_addresses(pid: int) -> list[str]:
 
 
 def started_at(pid: int) -> str:
+    env = os.environ | {"LC_ALL": "C", "TZ": "UTC"}  # as LedgerLens.command and web.py
     return subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
-                          text=True).stdout.strip()
+                          text=True, env=env).stdout.strip()
 
 
 def free_port() -> int:
@@ -510,7 +511,7 @@ def guards(state: dict, w: dict, browser_check: bool = False) -> bool:
     try:
         served = httpx.get(url_of(w), timeout=10).text
         check(served == PAGE_FILE.read_text(), "the page served is src/ledgerlens/web.html on disk",
-              f"{len(served)} characters")
+              f"{len(served)} characters, page sha256 {hashlib.sha256(served.encode()).hexdigest()}")
         shown = httpx.get(url_of(w, "/api/status"), timeout=30)
         names = {(c["id"], c["name"], c["documents"]) for c in shown.json()["companies"]}
         mine = {(r[0], r[3], r[4]) for r in q(state, COMPANIES_SQL)}
@@ -764,6 +765,7 @@ def j_delete(state, w):
                 expect(dialog).to_be_visible()
                 page.keyboard.press("Escape")
             want(f"{how}: the dialog closes", lambda: expect(page.get_by_role("dialog")).to_be_hidden())
+            page.wait_for_timeout(500)  # a delete, if one were sent, goes out at once and is seen below
             want(f"{how}: the company is still listed", lambda: expect(row_of(page, "ANT")).to_have_count(1))
             check(totals(state) == totals0 and raw_listing(state) == raw0,
                   f"{how}: the database and RAW_DIR are unchanged")

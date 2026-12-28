@@ -209,10 +209,14 @@ def split_filing():
     return main, MINI_10Q[:start] + MINI_10Q[end:]
 
 
-def test_ex13_figures_use_the_contexts_of_its_10k(conn, env):
+@pytest.mark.parametrize(
+    "main_type, exhibit_type",
+    [("10-K", "EX-13"), ("10-K", "EX-13.1"), ("10-K/A", "EX-13"), ("10-KT", "EX-13")],
+)
+def test_ex13_figures_use_the_contexts_of_its_10k(conn, env, main_type, exhibit_type):
     main, exhibit = split_filing()
-    env(main, "10-K")
-    doc = env(exhibit, "EX-13")
+    env(main, main_type)
+    doc = env(exhibit, exhibit_type)
     assert process_pending(conn)[1] == {}
     stored = conn.execute(
         "SELECT concept, value, unit, period_start, period_end FROM figures f "
@@ -225,13 +229,18 @@ def test_ex13_figures_use_the_contexts_of_its_10k(conn, env):
     ]
 
 
-@pytest.mark.parametrize("problem", ["not downloaded", "other company", "missing", "damaged"])
+@pytest.mark.parametrize("problem", [
+    "not downloaded", "other company", "other filing", "missing", "damaged"
+])  # fmt: skip
 def test_ex13_without_its_10k_is_reported_and_left_for_later(conn, env, raw_dir, problem):
     main, exhibit = split_filing()
     other = env.entity("Other") if problem == "other company" else None
     main_doc = env(main, "10-K", entity=other)
     path = raw_dir / one(conn, "SELECT storage_path FROM documents WHERE id = %s", main_doc)
-    if problem == "not downloaded":
+    if problem == "other filing":
+        conn.execute("UPDATE documents SET filing_ref = 'g' WHERE id = %s", (main_doc,))
+        conn.commit()
+    elif problem == "not downloaded":
         conn.execute(
             "UPDATE documents SET status = 'queued', storage_path = NULL WHERE id = %s", (main_doc,)
         )

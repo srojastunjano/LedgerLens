@@ -82,7 +82,10 @@ class UpdateRunning(Exception):
 
 def _started(pid: str) -> str:
     """When the process started, as LedgerLens.command writes it; empty if it is not running."""
-    ps = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True)
+    env = os.environ | {"LC_ALL": "C", "TZ": "UTC"}  # or a live lock could look stale
+    ps = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True, env=env
+    )
     return ps.stdout.strip()
 
 

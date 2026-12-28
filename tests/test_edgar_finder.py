@@ -126,7 +126,8 @@ def test_8k_amendment_exhibits_are_queued_too():
     ]
 
 
-def test_annual_report_queues_its_ex13_after_the_main_document():
+@pytest.mark.parametrize("form", ["10-K", "10-K/A", "10-KT", "10-KT/A"])
+def test_annual_report_queues_its_ex13_after_the_main_document(form):
     # XBRL files are linked through the viewer (/ix?doc=...), as on IBM's real index pages.
     page = index_page(
         ("10-K", "/ix?doc=/Archives/x/main.htm"),
@@ -135,9 +136,11 @@ def test_annual_report_queues_its_ex13_after_the_main_document():
         ("EX-99.1", "/Archives/x/other.htm"),
         ("EX-31.1", "/Archives/x/cert.htm"),
     )
-    client = FakeEdgar(answers={INDEX_10K: page})
-    main, *exhibits = find("200406", date(2018, 1, 1), ["10-K"], client=client)
-    assert main.doc_type == "10-K"
+    older = json.loads((FIXTURES / ROUTES[JNJ_PAGE]).read_bytes())
+    older["form"][older["accessionNumber"].index("0000200406-18-000005")] = form
+    client = FakeEdgar(answers={INDEX_10K: page, JNJ_PAGE: json.dumps(older).encode()})
+    main, *exhibits = find("200406", date(2018, 1, 1), [form], client=client)
+    assert main.doc_type == form
     assert [(d.doc_type, d.source_doc_id) for d in exhibits] == [
         ("EX-13", "0000200406-18-000005/annual_d2.htm"),
         ("EX-13.1", "0000200406-18-000005/more.htm"),
