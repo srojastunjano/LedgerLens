@@ -1,6 +1,6 @@
 # LedgerLens verification map
 
-This is the maintained source for verifying the user-facing behavior of LedgerLens. It is split over six skills. Read the index, open the skill that matches the area, then use its feature file as the recipe.
+This is the maintained source for verifying the user-facing behavior of LedgerLens. It is split over nine skills. Read the index, open the skill that matches the area, then use its feature file as the recipe.
 
 ## Baseline preconditions
 
@@ -54,6 +54,18 @@ Base skill `verify-ledgerlens` (shared helper, launch, doctor, evidence, cleanup
 - `process.md` covers reading documents into blocks, figures and insider trades, ordering, limit and re-runs.
 - `quarantine-redo.md` covers failed documents, quarantine rows, `process --redo`, a missing original and `download --repair`.
 - `trace.md` covers `current_figures` and tracing a stored figure (value, sign, scale) or trade (shares, price, date) back to its place in the original file, with controls that make the trace fail.
+
+`verify-ex13` (`.claude/skills/verify-ex13/features/`, real SEC, IBM):
+
+- `discover.md`, `missing-10k.md`, `figures.md`, `search.md`, `mcp.md`, `no-ex13.md`: the EX-13 of an annual report, from discovery to the MCP server.
+
+`verify-web` (`.claude/skills/verify-web/features/`, real SEC, isolated copy of the page):
+
+- `add-company.md`, `delete-company.md`, `progress-and-failures.md`, `safety.md`, `layout.md`: the local page that adds and deletes companies.
+
+`verify-pr` (`.claude/skills/verify-pr/SKILL.md`, no feature files):
+
+- Six gates that say whether a pull request has been tested enough, from the test suite, planted bugs and the evidence of the skills above.
 
 ## Not mapped
 

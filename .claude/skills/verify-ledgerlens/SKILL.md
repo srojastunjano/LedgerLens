@@ -1,6 +1,6 @@
 ---
 name: verify-ledgerlens
-description: Base verification skill for LedgerLens, the CLI plus Postgres database of SEC filings. Use to prove the whole pipeline end to end (watch add, discover, download, process, trace a figure or trade to the original file) in an isolated throwaway database and scratch folder, and for the shared launch, doctor, evidence and cleanup steps and the helper that verify-discovery, verify-download, verify-processing, verify-search and verify-mcp reuse. Reach for it before claiming any LedgerLens change works.
+description: Base verification skill for LedgerLens, the CLI plus Postgres database of SEC filings. Use to prove the whole pipeline end to end (watch add, discover, download, process, trace a figure or trade to the original file) in an isolated throwaway database and scratch folder, and for the shared launch, doctor, evidence and cleanup steps and the helper that verify-discovery, verify-download, verify-processing, verify-ex13, verify-search, verify-mcp, verify-web and verify-pr reuse. Reach for it before claiming any LedgerLens change works.
 ---
 
 # Verify LedgerLens
@@ -9,7 +9,7 @@ LedgerLens is a data layer, not an app: its user surface is the CLI `python -m l
 
 You verify by running the real CLI against the real SEC (small history, one process at a time) and reading the database and files it produced. Every run is isolated: its own database `ledgerlens_verify_<id>` on the shared server, its own scratch `RAW_DIR` and, only when `verify-mcp` asks for it, its own throwaway reader role `ledgerlens_verifyrd_<id>`. The real database, the real `ledgerlens_reader` role, `ledgerlens_test` and `data/raw` are never touched. The SEC is only used by the skills that say so; `verify-search` and `verify-mcp` run offline on the fictional filings in `fixtures/`.
 
-Seven skills share this folder's helper:
+Nine skills share this folder's helper:
 
 | Skill | Use it for |
 | --- | --- |
@@ -17,9 +17,11 @@ Seven skills share this folder's helper:
 | `verify-discovery` | watch add/list/remove, 25 limit, discover |
 | `verify-download` | download, originals on disk, hashes, re-runs |
 | `verify-processing` | process, quarantine, redo, insider trades, `current_figures`, source trace |
+| `verify-ex13` | the EX-13 of an annual report (IBM): discovery, figures read with the 10-K, missing 10-K, search, trace |
 | `verify-search` | `index`, `search` by meaning and words, company filter, odd input, passage trace (offline) |
 | `verify-mcp` | the MCP server driven as a real client, refusals, read-only role, real-data comparison (offline) |
 | `verify-web` | the local page that adds and deletes companies, driven in real Chromium on an isolated copy (real SEC) |
+| `verify-pr` | whether a pull request has been tested enough to merge: six gates over the evidence of the others |
 
 Always work from the repo root. Define the helper once per shell call (shell state may not persist between calls):
 
@@ -127,7 +129,7 @@ After cleanup confirm: `ll scan` is clean, the evidence folder exists, and `git 
 | `ll cleanup` | compare real data, drop the run database and role, remove scratch |
 | `ll scan PATH...` | look for personal data in files |
 
-The helper is `scripts/ll_verify.py` in this folder (executable, Python from the project venv). The other six skills call it; they do not copy it (`verify-mcp` adds `mcp_check.py`, which imports it).
+The helper is `scripts/ll_verify.py` in this folder (executable, Python from the project venv). The other eight skills call it; they do not copy it (`verify-mcp` adds `mcp_check.py` and `verify-web` `web_check.py`, which import it; `verify-pr` uses only its `scan`).
 
 ## Verified how
 

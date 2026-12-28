@@ -39,6 +39,7 @@ Preconditions:
 
 - Delete is refused while an update runs (HTTP 409, `An update is running. Wait for it to finish, then delete the company.`) and the button is disabled; the `delete` journey waits for its adds to end first. That refusal is proven in [progress-and-failures.md](./progress-and-failures.md).
 - The journey expects the message `Deleted <name>. Its disk space is free again.`. If the database is busy the page says `The database was in use, so it keeps the space and reuses it for new filings.` instead and the check fails; that is the app's fallback, not necessarily a broken delete: report the failed check with the message shown. The fallback itself is produced on purpose by `journey failures` (e), see [progress-and-failures.md](./progress-and-failures.md).
+- After Cancel and Escape the journey waits half a second before it looks: a delete the page should not have sent is otherwise still on its way, and only the disabled button showed it.
 - `control` destroys data of the run: after it, run nothing else on this run except Stop and Cleanup.
 - The `database is smaller` check compares `pg_database_size` before and after the delete.
 - The app keeps an original that another company also uses (`watchlist.delete_company`; `tests/test_web.py::test_delete_removes_everything_of_that_company_only` covers it). The journey's two companies share no file, so it does not exercise that case.
