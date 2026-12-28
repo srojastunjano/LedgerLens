@@ -1,0 +1,60 @@
+# Progress and failures
+
+After `Add company` the page shows that an update is loading the company's filings and locks its buttons until it ends. When the input is wrong, the list is full, or the surroundings are wrong (no database, no SEC contact, no server, another update running), the page says in plain words what to do and stores or starts nothing it should not.
+
+## Sub-features
+
+- `prog-running` while the update runs: heading `Loading filings...`, progress lines, `Add company` and every `Delete` button disabled; the API answers 409 to a DELETE and a POST.
+- `prog-finished` the update ends with the heading `Finished`.
+- `ref-empty` an empty ticker is stopped by the browser's own validation; no request is sent.
+- `ref-blank` a ticker of spaces: `Write a ticker symbol`.
+- `ref-unknown` `No SEC company has ticker ZZZZNOPE`.
+- `ref-exchange` `SEC lists ANT on Nasdaq, not on NYSE`.
+- `ref-lse` the `LSE (not available yet)` option is disabled; sent straight to the API it is refused.
+- `ref-nothing` after every refusal nothing is stored, no update starts, `RAW_DIR` stays empty.
+- `limit-25` the 26th active company is refused with `You already follow 25 companies, the maximum. Delete one first.`; nothing starts.
+- `fail-nodb` no database: `The database is not running. Start LedgerLens.command.`, HTTP 503, no credentials in the answer.
+- `fail-nouseragent` no SEC contact: a short message naming `SEC_USER_AGENT`, no traceback.
+- `fail-stopped` server gone while the page is open: `LedgerLens is not running. Start LedgerLens.command.`
+- `fail-locked` another update holds the lock: delete is refused; add says `Added` and then reports the other update.
+- `fail-busy` delete while the database is busy: the company and its originals go, the page says the space is kept, stays usable, and still answers while it waits.
+- `fail-problems` an update that ends with a code other than 0 and 3: heading `Finished with problems. Add the company again to retry.`, the problem in the panel, then adding again loads the company and ends `Finished`.
+
+## How to get to it (user POV)
+
+- Add a company and watch the page below the form (progress panel, buttons).
+- Submit a wrong ticker or exchange, an empty form, or a 26th company.
+- Use the page when the database container is stopped, `.env` has no SEC contact, `LedgerLens.command` was stopped, an update was started elsewhere, an agent is reading the database while you delete, or the folder for the originals cannot be written.
+
+## Driving it with web_check
+
+Preconditions:
+
+- SKILL.md Launch done, both doctors pass.
+- `prog-*`: part of `wb --run <id> journey add` (ANT not yet in the run database).
+- `ref-*`: `wb --run <id> journey refusals` on an empty run database (`PASS  precondition: the run database has no company yet`); run it first.
+- `fail-*`: `wb --run <id> journey failures` after `add` (ANT stored; no lock file at `data/.update.lock`).
+- `limit-25`: `wb --run <id> journey limit`, last; at most 25 active companies, JNJ not present.
+
+- **While it runs.** In `journey add` right after the add: `PASS  while it runs: the heading says Loading filings...`, `PASS  while it runs: Add company is disabled`, `PASS  while it runs: Delete Anthropic, PBC is disabled`, `PASS  while it runs: progress lines are shown` (text starting `LedgerLens update - `). Through the API during the update: `PASS  during the update a DELETE and a POST sent to the API answer 409  [DELETE 409 'An update is running. Wait for it to finish, then delete the company.', POST 409]` and `PASS  the refused DELETE removed nothing`. At the end `PASS  the update ends with the heading Finished`. Evidence `add/02-running`, `add/03-finished`.
+- **Refusals.** `journey refusals` opens the page: `PASS  the page shows its title` (`LedgerLens`), `PASS  the stock exchange list has an LSE option that is disabled`, `PASS  no company listed on a new page`. It presses `Add company` with nothing typed: `PASS  empty ticker: the browser's own validation stops the form`, `PASS  empty ticker: no request was sent`, `PASS  empty ticker: no message shown by the page`. It then submits `   ` / `NYSE`, `ZZZZNOPE` / `NYSE`, `ANT` / `NYSE` and checks the status line is exactly `Write a ticker symbol`, `No SEC company has ticker ZZZZNOPE`, `SEC lists ANT on Nasdaq, not on NYSE`, and that `Add company` is enabled again after each. The browser's console logs a `status of 400` line per refusal; the journey tolerates those and fails on any other console or page error (`PASS  no unexpected console or page errors: refusal steps  [3 expected]`). Through the API: `PASS  LSE sent straight to the API is refused  [400 {'error': 'London Stock Exchange companies are not supported yet'}]`. Then `PASS  no update ran or started`, `PASS  the run database still has no company, identifier, watchlist row or document`, `PASS  RAW_DIR is still empty`.
+- **No database.** `journey failures` starts a second isolated page with `DATABASE_URL` pointing at a port nobody listens on and a fake password. `PASS  (a) database not reachable: the page says the database is not running` (`The database is not running. Start LedgerLens.command.`) and `PASS  (a) the answer is HTTP 503 and carries no credentials, user or database name`.
+- **No SEC contact.** A page started with `SEC_USER_AGENT` empty: adding `ANT` / `Nasdaq` shows a message containing `SEC_USER_AGENT is not set`. `PASS  (b) the message is short and has no traceback` (under 300 characters) and `PASS  (b) nothing changed in the run database`.
+- **Server gone.** A third page is opened, then its process is stopped by the journey, then `Add company` is pressed: `PASS  (c) server gone: the page says LedgerLens is not running` and `PASS  (c) Add is usable again afterwards`.
+- **Another update running.** The journey creates `data/.update.lock` as a link to a `sleep 600` process it started (the lock format of `LedgerLens.command`), then on the main isolated page: deleting ANT through the dialog shows `An update is running. Wait for it to finish, then delete the company.` and nothing is removed (`PASS  (d) another update holds the lock: Delete is refused with the update message`, `PASS  (d) the company and its documents are still there`). Adding ANT shows `Added Anthropic, PBC.`; the heading becomes `Another update was already running. When it ends, add the company again to load its filings.`; `PASS  (d) the update ended with code 3 and says so`; the stand-in's lock is left alone while it is held; finally `PASS  (d) the lock is gone again and the helper process ended`.
+- **Delete while the database is busy.** After (d), `journey failures` needs ANT with documents and SPCX (it adds SPCX through the page if missing). It opens a second connection to the run database and reads `passages` without closing the transaction (`PASS  (e) another connection holds a read lock on passages`), then deletes ANT through the dialog. While the page waits: `PASS  (e) while it waits: the page says Deleting` (`Deleting <name>. This can take a moment...`), `PASS  (e) the page's space-giving-back step waits for our lock (pg_locks)` (the page's VACUUM is a lock request not granted), `PASS  (e) meanwhile /api/status still answers quickly and the delete is still waiting` (three answers of HTTP 200, each under 5 s, no DELETE answer yet) and `PASS  (e) meanwhile the company is already gone and the page holds the update lock`. After the page's 30 s lock_timeout: `PASS  (e) the page says the company was deleted and the database was in use` (`Deleted <name>. The database was in use, so it keeps the space and reuses it for new filings.`), `PASS  (e) the page gave up after about its 30 s lock timeout` (25 to 80 s from the click), `PASS  (e) our read lock is released`, the row gone, the other company listed, Add and Delete SPCX enabled, `PASS  (e) the update lock is released`, and the same six checks as the delete journey (`(e) no row of the deleted company is left in any table`, originals gone, the other company's rows and originals unchanged). The reading connection is always closed in a `finally`. Evidence `failures/<NN>-e-waiting`, `<NN>-e-deleted-busy`.
+- **Update with problems.** A second isolated page is started with `RAW_DIR` pointing at a path that is a file, not a folder (inside the run's scratch folder, so the rate-limit file stays there and the real data is not touched). It adds ANT (deleted in (e), so its filings are queued) with the real SEC: discover works, keeping the first original fails, the launcher ends with code 1. `PASS  (f) the update ran and ended with a code other than 0 and 3  [code 1, ...]`, `PASS  (f) the heading says Finished with problems` (`Finished with problems. Add the company again to retry.`), `PASS  (f) the panel says what went wrong` (a `Problems:` list with `Downloading documents: it stopped on an unexpected error.`), the company still listed, Add and Delete enabled, `PASS  (f) ANT's filings are queued, none loaded yet`, `PASS  (f) no original was written anywhere`, the lock released. The page is stopped and the fault removed; on the main page `Add company` for ANT again ends with code 0 and the heading `Finished`, `PASS  (f) adding again loads ANT in full` and `ll check-raw` passes. This also puts ANT back for later journeys. Evidence `failures/<NN>-f-finished-with-problems`, `<NN>-f-retried`.
+- **Limit.** `journey limit` fills the run database to 25 active companies with the CLI (`ll run ... -- watch add <ticker> --years 0`, evidence steps `fill-<ticker>`), then submits `JNJ` / `NYSE`: `PASS  the 26th company is refused with the page's own 25 message`, `PASS  Add is usable again`, `PASS  no update was started`, `PASS  no update log was written in data/logs`, `PASS  JNJ was not stored and the list still has 25 active companies`.
+- **Proof.** `refusals/02-empty-ticker` to `05-wrong-exchange`; `failures/01-a-no-database` to `05-d-add-while-locked`, then `e-waiting`, `e-deleted-busy`, `f-finished-with-problems`, `f-retried`; `limit/<NN>-refused`. Each `.png` shows the message the person would read.
+
+## Gotchas
+
+- `refusals` must be the first journey on a run: it requires an empty database, and `limit` leaves 25 companies.
+- `unknown-ticker` and `wrong-exchange` call the real SEC once each (the list of listed tickers).
+- The `failures` journey touches the real `data/.update.lock` for a few seconds in (d), and its updates in (f) take it too. A real update started then exits with code 3. Its precondition fails if the lock already exists, and `stop` removes a stand-in's lock if the journey died before doing so.
+- (e) takes about 40 s (the page's 30 s lock timeout) and (f) one to a few minutes (a real update that ends early, then a full load of ANT). (e) deletes ANT and (f) adds it back, so `failures` ends with ANT loaded again; if it stops between them, ANT is left deleted: run Stop and Cleanup. When SPCX is missing (`failures` run right after `add`), (e) first adds it through the page, a few more minutes.
+- (f) needs the SEC for the page's add and discover (the fault is local, in RAW_DIR); offline the add itself is refused and the check fails. It does not change the real database or `.env`; the launcher's summary and log are the real ones, like every update of this skill.
+- In `limit`, the filler tickers (a fixed list of large companies, with no history) come from the SEC; one the CLI cannot add is skipped and the next is tried. If fewer than 25 can be reached the precondition `25 active companies` fails.
+- The page's refusal messages for the 25 limit differ from the CLI's (`The watchlist already has 25 active entries. ...`); the page must show its own wording and never mention `watch remove` (`tests/test_web.py::test_the_limit_says_what_to_do_on_the_page`).
+- `fail-nodb` and `fail-nouseragent` run extra pages on other free ports with changed environment; `stop` also stops any of them left over.
+- A launcher that cannot start at all (`The update could not start: ...`) is not produced by any journey; see Not mapped in the README.
