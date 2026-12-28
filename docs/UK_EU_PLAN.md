@@ -6,9 +6,9 @@ Propuesta del 2026-12-28, pendiente de aprobación. Nada está construido. Va en
 
 Añadir una empresa de UK o la UE igual que una de EE. UU.: ticker y bolsa. Después, ETFs e índices, si las licencias lo permiten.
 
-La fase 1 está lista cuando:
+Las fases 1 y 2 están listas cuando:
 
-1. AstraZeneca (LSE), Shell (LSE) y ASML (Ámsterdam) se añaden desde la página local.
+1. AstraZeneca, Shell y ASML se añaden desde la página local: por su ticker de EE. UU. en la fase 1 y por el de Londres o Ámsterdam en la fase 2.
 2. Ingresos, beneficio y activos de sus dos últimos informes anuales coinciden con el informe original.
 3. Cada cifra y pasaje abre su bloque de origen.
 4. Las empresas de EE. UU. siguen igual y pasan todas las pruebas.
@@ -34,7 +34,7 @@ Los ingresos, el beneficio y los activos salieron con moneda y periodo. Falta co
 | **filings.xbrl.org** (recomendada para empezar) | Informes anuales con cifras etiquetadas. Gratis y sin key. Hoy no pone restricciones de uso | No es completa. Sin Alemania ni Irlanda. Conexión inestable: muchos intentos fallaron y hubo que repetirlos |
 | **FCA NSM** (registro oficial de UK) | Informes y anuncios de UK. Permite cualquier uso legal | La API para programas está anunciada, sin fecha |
 | **ESAP** (portal único de la UE) | Información de empresas y productos de inversión de la UE | Abre al público en julio de 2027. No se encontró información sobre una API |
-| **SEC, formularios 20-F y 6-K** | Empresas europeas que también cotizan en EE. UU. | Hoy los saltamos. Podría cubrir algunas alemanas. Por comprobar |
+| **SEC, formularios 20-F y 6-K** | Informe anual (20-F) y comunicados (6-K) de empresas europeas que cotizan en EE. UU. | Hoy los saltamos. Comprobado el 2026-12-28: AstraZeneca, Shell, HSBC, Unilever, ASML, SAP, Novo Nordisk y Sanofi los presentan. LVMH, Siemens y Nestlé no aparecen en la lista de tickers de la SEC. Hay muchos 6-K (HSBC: 543 en dos años): hará falta filtrarlos |
 
 Informes por país y año de cierre 2025 en filings.xbrl.org: Reino Unido 554, Dinamarca 491, Suecia 356, Francia 184, Italia 125, España 122, Países Bajos 113.
 
@@ -60,18 +60,18 @@ Consecuencia: no se automatizan webs de gestoras ni de proveedores de índices s
 - **Duplicados.** Un mismo informe aparece en varios países (AstraZeneca en UK y Suecia). Se guarda uno.
 - **Fechas.** El periodo del índice a veces es erróneo (Unilever) y la fecha de publicación viene vacía. El periodo se toma del propio informe.
 - **Lector.** Unir las líneas cortadas en informes tipo ASML.
-- **Idioma.** El modelo y la búsqueda por palabras son solo para inglés. Fase 1: solo informes en inglés.
+- **Idioma.** El modelo y la búsqueda por palabras son solo para inglés. Fase 2: solo informes en inglés.
 
 ## 5. Fases
 
-1. **Empresas de UK y la UE, informe anual en inglés.** Lo descrito en la sección 4.
-2. **20-F y 6-K de la SEC.** Reutiliza lo que ya existe.
+1. **20-F y 6-K de la SEC.** Reutiliza lo que ya existe y cubre muchas de las grandes empresas europeas, incluida SAP.
+2. **Las demás empresas de UK y la UE, informe anual en inglés.** Lo descrito en la sección 4.
 3. **ETFs de EE. UU.** con N-PORT: posiciones con su fuente.
 4. **Más documentos de UK** (semestrales, anuncios, operaciones de directivos), cuando la FCA abra su API.
 5. **ETFs europeos e índices**, solo con permiso o licencia.
 6. **Otros idiomas**: cambiar el modelo y volver a indexar todo.
 
-La fase 1 no incluye resultados semestrales, anuncios ni operaciones de directivos.
+La fase 2 no incluye resultados semestrales, anuncios ni operaciones de directivos.
 
 ## 6. Trabajo en paralelo con la API
 
@@ -84,7 +84,7 @@ La fase 1 no incluye resultados semestrales, anuncios ni operaciones de directiv
 ## 7. Decisiones pendientes
 
 1. ¿Se acepta filings.xbrl.org como fuente? Recomendado: sí, guardando el archivo original y su huella.
-2. ¿Solo inglés en la fase 1? Recomendado: sí.
+2. ¿Solo inglés en la fase 2? Recomendado: sí.
 3. ¿Qué se espera de un índice: su composición, sus reglas o su precio? El precio está fuera de alcance según el ADR 0002.
 
 ## 8. Fuentes consultadas
