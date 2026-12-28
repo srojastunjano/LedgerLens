@@ -6,9 +6,9 @@
   "fproc": ["setup", "process", "trace"],
   "fprocq": ["setup", "quarantine-redo"],
   "fex13": ["setup", "discover", "missing-10k", "figures", "search", "mcp", "no-ex13"],
-  "fsearch": ["setup", "index", "search"],
+  "fsearch2": ["setup", "index", "search"],
   "fmcp": ["setup", "coverage", "figures", "trades", "untrusted", "refusals", "writes", "readonly"],
-  "REALCHECK": ["real-check"]
+  "realmcp1228160711": ["real-check"]
  },
  "expected_fail": [
   "fdown/raw-storage/raw-damaged",
@@ -18,9 +18,9 @@
   "fproc/trace/trade-bad-price",
   "fex13/figures/trace-corrupted",
   "fex13/mcp/wrong-value",
-  "fsearch/search/trace-corrupt",
-  "fsearch/search/trace-tampered",
-  "fsearch/search/wrong-expectation",
+  "fsearch2/search/trace-corrupt",
+  "fsearch2/search/trace-tampered",
+  "fsearch2/search/wrong-expectation",
   "fmcp/figures/wrong-expectation",
   "fmcp/figures/trace-flipped",
   "fmcp/figures/loss-flipped",

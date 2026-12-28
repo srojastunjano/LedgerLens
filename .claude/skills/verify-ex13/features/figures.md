@@ -38,7 +38,7 @@ for a in $(ll sql --feature figures --step anchors "SELECT DISTINCT ON (f.concep
   c=$(echo "$e" | grep -o 'contextRef="[^"]*"' | cut -d'"' -f2)
   u=$(echo "$e" | grep -o 'unitRef="[^"]*"' | cut -d'"' -f2)
   echo "$a $(echo "$e" | grep -o 'name="[^"]*"')"
-  echo "  context $c: $(grep -o "<xbrli:context id=\"$c\">.\{0,400\}" $K | sed 's#</xbrli:context>.*##' | grep -o '<xbrli:period>.*</xbrli:period>')"
+  echo "  context $c: $(grep -o "<xbrli:context id=\"$c\">.*" $K | sed 's#</xbrli:context>.*##' | grep -o '<xbrli:period>.*</xbrli:period>')"
   echo "  unit $u: $(grep -o "<xbrli:unit id=\"$u\">.\{0,250\}" $K | sed 's#</xbrli:unit>.*##;s#<xbrli:unit id="[^"]*">##')"
 done
 } | tee data/verify-evidence/$RUN/figures/context-from-10k.txt
