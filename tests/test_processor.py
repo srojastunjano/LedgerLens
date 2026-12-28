@@ -191,6 +191,71 @@ def test_form4_goes_to_read_form4_and_stores_every_trade_field(conn, env):
                "(SELECT min(block_id) FROM insider_trades)") > 1  # fmt: skip
 
 
+# --- EX-13: its facts use the contexts and units of the 10-K of the same filing ------------
+
+
+def split_filing():
+    """MINI_10Q as a filing's two files: a main one with the contexts and units, and an exhibit
+    with everything else."""
+    start, end = MINI_10Q.index(b"<ix:resources>"), MINI_10Q.index(b"</ix:resources>")
+    end += len(b"</ix:resources>")
+    resources, head = MINI_10Q[start:end], MINI_10Q[: MINI_10Q.index(b"<body")]
+    main = (
+        head
+        + b'<body><p>Annual report</p><div style="display:none"><ix:header>'
+        + resources
+        + b"</ix:header></div></body></html>"
+    )
+    return main, MINI_10Q[:start] + MINI_10Q[end:]
+
+
+@pytest.mark.parametrize(
+    "main_type, exhibit_type",
+    [("10-K", "EX-13"), ("10-K", "EX-13.1"), ("10-K/A", "EX-13"), ("10-KT", "EX-13")],
+)
+def test_ex13_figures_use_the_contexts_of_its_10k(conn, env, main_type, exhibit_type):
+    main, exhibit = split_filing()
+    env(main, main_type)
+    doc = env(exhibit, exhibit_type)
+    assert process_pending(conn)[1] == {}
+    stored = conn.execute(
+        "SELECT concept, value, unit, period_start, period_end FROM figures f "
+        "JOIN blocks b ON b.id = f.block_id WHERE b.document_id = %s ORDER BY f.id",
+        (doc,),
+    ).fetchall()
+    whole = read_html(MINI_10Q).figures
+    assert whole and stored == [
+        (f.concept, f.value, f.unit, f.period_start, f.period_end) for f in whole
+    ]
+
+
+@pytest.mark.parametrize("problem", [
+    "not downloaded", "other company", "other filing", "missing", "damaged"
+])  # fmt: skip
+def test_ex13_without_its_10k_is_reported_and_left_for_later(conn, env, raw_dir, problem):
+    main, exhibit = split_filing()
+    other = env.entity("Other") if problem == "other company" else None
+    main_doc = env(main, "10-K", entity=other)
+    path = raw_dir / one(conn, "SELECT storage_path FROM documents WHERE id = %s", main_doc)
+    if problem == "other filing":
+        conn.execute("UPDATE documents SET filing_ref = 'g' WHERE id = %s", (main_doc,))
+        conn.commit()
+    elif problem == "not downloaded":
+        conn.execute(
+            "UPDATE documents SET status = 'queued', storage_path = NULL WHERE id = %s", (main_doc,)
+        )
+        conn.commit()
+    elif problem == "missing":
+        path.unlink()
+    elif problem == "damaged":
+        path.write_bytes(b"<html><body><p>x</p></body></html>")
+    doc = env(exhibit, "EX-13")
+    _, failures = process_pending(conn)
+    assert "original of the 10-K" in failures[doc]
+    assert status(conn, doc) == ("downloaded", None)
+    assert one(conn, "SELECT count(*) FROM blocks WHERE document_id = %s", doc) == 0
+
+
 def test_oldest_published_first_and_limit(conn, env):
     late = env(MINI_10Q + b"<!-- 2 -->", published="2025-03-01")
     early = env(MINI_10Q, published="2025-01-01")

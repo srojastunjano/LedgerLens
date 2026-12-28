@@ -15,6 +15,8 @@ dependencies = [
     "lxml>=5.0",
     "fastembed>=0.10",
     "mcp>=2.4,<3",
+    "starlette>=1.0",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
@@ -24,7 +26,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-ledgerlens = ["migrations/*.sql"]
+ledgerlens = ["migrations/*.sql", "web.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LedgerLens</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d9dde3, #343a43);
+          --muted: light-dark(#5b6470, #9aa4b1); --accent: light-dark(#175cd3, #7db0ff);
+          --bad: light-dark(#b42318, #ff9c92); --panel: light-dark(#f6f7f9, #1d2127); }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 820px; margin: 0 auto; padding: 32px 16px;
+         background: light-dark(#fff, #14171b); color: light-dark(#1a1f26, #e8ebef); }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 24px; margin: 0; }
+  h2 { font-size: 17px; margin: 32px 0 8px; }
+  a { color: var(--accent); }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 24px; }
+  label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+  input, select, button { font: inherit; height: 42px; padding: 0 12px; border-radius: 6px;
+                          border: 1px solid var(--line); }
+  input { width: 150px; text-transform: uppercase; }
+  button { background: var(--accent); color: light-dark(#fff, #10151c); border: 0;
+           font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #message { min-height: 24px; margin: 12px 0 0; white-space: pre-line; }
+  .bad { color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+  th { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .number { text-align: right; font-variant-numeric: tabular-nums; }
+  .delete { height: 32px; background: none; color: var(--bad); border: 1px solid var(--line); }
+  dialog { border: 1px solid var(--line); border-radius: 8px; padding: 24px;
+           max-width: min(440px, calc(100% - 32px)); background: light-dark(#fff, #1d2127); color: inherit; }
+  dialog::backdrop { background: rgb(0 0 0 / .4); }
+  dialog h2 { margin-top: 0; }
+  dialog form { justify-content: flex-end; }
+  dialog button { background: none; color: inherit; border: 1px solid var(--line); }
+  dialog button.danger { background: #b42318; color: #fff; border: 0; }
+  @media (max-width: 599px) {
+    th:nth-child(n+4):nth-child(-n+5), td:nth-child(n+4):nth-child(-n+5) { display: none; }
+    th, td { padding-right: 6px; }
+    .delete { padding: 0 10px; }
+    td:nth-child(2) { overflow-wrap: anywhere; }
+  }
+  pre { background: var(--panel); padding: 12px; border-radius: 6px; overflow-x: auto;
+        font-size: 13px; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LedgerLens</h1>
+  <a href="http://127.0.0.1:8081" target="_blank" rel="noopener">Browse the database</a>
+</header>
+
+<form id="form">
+  <label>Ticker symbol
+    <input id="ticker" required maxlength="12" placeholder="AAPL" autocomplete="off" autofocus>
+  </label>
+  <label>Stock exchange
+    <select id="exchange">
+      <option>NYSE</option>
+      <option>Nasdaq</option>
+      <option>CBOE</option>
+      <option>TXSE</option>
+      <option>OTC</option>
+      <option value="LSE" disabled>LSE (not available yet)</option>
+    </select>
+  </label>
+  <button id="add">Add company</button>
+</form>
+<p id="message" role="status"></p>
+
+<h2>Companies</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Ticker</th><th>Company</th><th class="number">Documents</th>
+    <th class="number">Still loading</th><th>Newest filing</th><th></th></tr></thead>
+  <tbody id="companies"></tbody>
+</table>
+</div>
+
+<section id="update" hidden>
+  <h2 id="update-title"></h2>
+  <pre id="lines"></pre>
+</section>
+
+<dialog id="confirm">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <form method="dialog">
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="delete" class="danger">Delete</button>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+let busy = false, timer;
+
+function say(text, bad) {
+  $("message").textContent = text;
+  $("message").className = bad ? "bad" : "";
+}
+
+function row(c) {
+  const tr = document.createElement("tr");
+  for (const [value, number] of [[c.ticker], [c.name + (c.active ? "" : " (no longer updated)")], [c.documents, 1], [c.waiting, 1], [c.newest]]) {
+    const td = tr.insertCell();
+    td.textContent = value ?? "-";
+    if (number) td.className = "number";
+  }
+  const button = document.createElement("button");
+  button.className = "delete";
+  button.textContent = "Delete";
+  button.setAttribute("aria-label", `Delete ${c.name}`);
+  button.onclick = () => ask(c);
+  tr.insertCell().append(button);
+  return tr;
+}
+
+function ask(c) {
+  $("confirm-title").textContent = `Delete ${c.name}?`;
+  $("confirm-text").textContent = `This removes the company, its ${c.documents} documents, and all `
+    + "figures, insider trades and searchable text taken from them. "
+    + "To get them back you would have to add the company again.";
+  $("confirm").returnValue = "";
+  $("confirm").onclose = () => { if ($("confirm").returnValue === "delete") remove(c); };
+  $("confirm").showModal();
+}
+
+function lock(on) {
+  for (const b of document.querySelectorAll("#add, .delete")) b.disabled = on;
+}
+
+async function send(url, options, done) {
+  busy = true;
+  lock(true);
+  try {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    say(done(data));
+  } catch (e) {
+    say(e instanceof TypeError ? "LedgerLens is not running. Start LedgerLens.command." : e.message, true);
+  }
+  busy = false;
+  refresh();
+}
+
+function remove(c) {
+  say(`Deleting ${c.name}. This can take a moment...`);
+  send(`/api/companies/${c.id}`, {method: "DELETE"}, data => `Deleted ${data.name}. `
+    + (data.space_freed ? "Its disk space is free again."
+      : "The database was in use, so it keeps the space and reuses it for new filings."));
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  let running = false;
+  try {
+    const response = await fetch("/api/status");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    $("companies").replaceChildren(...data.companies.map(row));
+    const u = data.update;
+    running = u.running;
+    $("update").hidden = !running && u.exit_code === null;
+    $("update-title").textContent = running ? "Loading filings..."
+      : u.exit_code === 0 ? "Finished"
+      : u.exit_code === 3 ? "Another update was already running. When it ends, add the company again to load its filings."
+      : "Finished with problems. Add the company again to retry.";
+    $("lines").textContent = u.lines.join("\n");
+  } catch (e) {
+    say(e instanceof TypeError ? "LedgerLens is not running. Start LedgerLens.command." : e.message, true);
+  }
+  lock(running || busy);
+  timer = setTimeout(refresh, running ? 2000 : 15000);
+}
+
+$("form").addEventListener("submit", event => {
+  event.preventDefault();
+  say("Checking with the SEC...");
+  send("/api/companies", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ticker: $("ticker").value, exchange: $("exchange").value}),
+  }, data => {
+    $("ticker").value = "";
+    return `Added ${data.name}.` + (data.warning ? `\nNote: ${data.warning}.` : "");
+  });
+});
+refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LedgerLens code map</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: var(--background, light-dark(#ffffff, #14171b)); --ink: var(--foreground, light-dark(#1a1f26, #e8ebef));
+    --soft: light-dark(#5b6572, #a3adb9); --line: light-dark(#cfd5dd, #3a424d);
+    --node: light-dark(#ffffff, #1e2329); --lane: light-dark(#f4f6f8, #191d22);
+    --data: light-dark(#e6effc, #17273f); --data-line: light-dark(#4a76b8, #6f9fe0);
+    --ext: light-dark(#eeebf8, #282340); --ext-line: light-dark(#7a68b8, #a797e2);
+    --chg: light-dark(#8a5300, #f0b75e); --chg-bg: light-dark(#fdf1dc, #37290f);
+    --new: light-dark(#0b6e4f, #5fd0a5); --new-bg: light-dark(#e3f4ed, #14332a);
+    --route: light-dark(#c2341d, #ff8a70); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font-sans, system-ui, sans-serif); }
+  main { padding: 20px 16px 32px; }
+  h1 { font-size: 24px; margin: 0; line-height: 1.3; }
+  h2 { font-size: 18px; margin: 0 0 4px; line-height: 1.3; overflow-wrap: anywhere; }
+  p { margin: 0 0 12px; }
+  a { color: var(--data-line); }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; margin: 12px 0; }
+  label { font-size: 14px; color: var(--soft); }
+  label.pick { display: grid; gap: 4px; }
+  label.check { display: flex; gap: 8px; align-items: center; min-height: 40px; color: var(--ink); font-size: 15px; cursor: pointer; }
+  input[type=checkbox] { width: 18px; height: 18px; }
+  button, select { font: inherit; font-size: 15px; color: var(--ink); background: var(--node); border: 1px solid var(--line);
+    border-radius: 6px; min-height: 40px; min-width: 40px; padding: 0 12px; cursor: pointer; max-width: 100%; }
+  .zoom { display: flex; gap: 4px; }
+  :focus-visible { outline: 2px solid var(--route); outline-offset: 2px; }
+  .layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+  .map { overflow: auto; height: 620px; border: 1px solid var(--line); border-radius: 8px; cursor: grab; }
+  .map.drag { cursor: grabbing; user-select: none; }
+  @media (min-width: 1000px) { .layout { grid-template-columns: minmax(0, 1fr) 340px; } .map { height: 760px; }
+    aside { max-height: 760px; overflow: auto; } }
+  svg { display: block; }
+  .lane { fill: var(--lane); } .lt { font-size: 15px; font-weight: 600; fill: var(--ink); } .ls { font-size: 13px; fill: var(--soft); }
+  .e { fill: none; stroke: var(--soft); stroke-width: 1.2; opacity: .55; } .e.data { stroke: var(--data-line); opacity: .3; }
+  .e.plan { stroke: var(--new); stroke-dasharray: 5 4; opacity: .9; }
+  .focus .e { opacity: .07; } .focus .e.on { opacity: 1; stroke: var(--route); stroke-width: 2.4; }
+  .n { cursor: pointer; outline: none; }
+  .n rect { fill: var(--node); stroke: var(--soft); }
+  .n .t { font: 600 13px var(--font-mono, ui-monospace, monospace); fill: var(--ink); } .n .s { font-size: 12px; fill: var(--soft); }
+  .n .c { font: 12px var(--font-mono, ui-monospace, monospace); fill: var(--soft); }
+  .n.data rect { fill: var(--data); stroke: var(--data-line); } .n.ext rect { fill: var(--ext); stroke: var(--ext-line); }
+  .n.chg rect { fill: var(--chg-bg); stroke: var(--chg); stroke-width: 1.8; }
+  .n.plan rect { fill: var(--new-bg); stroke: var(--new); stroke-width: 1.8; stroke-dasharray: 5 4; }
+  .focus .n { opacity: .28; } .focus .n.on { opacity: 1; } .n.sel rect, .n:focus-visible rect { stroke: var(--route); stroke-width: 3; }
+  .b circle { fill: var(--route); } .b text { font-size: 12px; font-weight: 700; fill: light-dark(#fff, #14171b); text-anchor: middle; }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; color: var(--soft); margin: 8px 0 0; padding: 0; list-style: none; }
+  .key li::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; border: 1.5px solid var(--c); background: var(--b); }
+  .file { font: 13px var(--font-mono, ui-monospace, monospace); color: var(--soft); overflow-wrap: anywhere; }
+  .plannote { border-radius: 6px; padding: 10px 12px; background: var(--chg-bg); } .plannote.new { background: var(--new-bg); }
+  aside h3 { font-size: 14px; margin: 16px 0 4px; color: var(--soft); font-weight: 600; }
+  aside ul, aside ol { margin: 0; padding-left: 0; list-style: none; } aside ol { counter-reset: s; }
+  aside li { margin-bottom: 4px; font-size: 15px; }
+  aside ol li { counter-increment: s; display: grid; grid-template-columns: 26px 1fr; margin-bottom: 10px; }
+  aside ol li::before { content: counter(s); font-weight: 600; color: var(--route); }
+  .link { all: unset; cursor: pointer; font: 600 13px var(--font-mono, ui-monospace, monospace); color: var(--data-line); overflow-wrap: anywhere; }
+  .link:hover { text-decoration: underline; } .link:focus-visible { outline: 2px solid var(--route); }
+</style>
+</head>
+<body>
+<main>
+  <h1>LedgerLens code map</h1>
+  <a href="architecture.html">Back to the overview</a>
+  <div class="bar">
+    <label class="pick">Follow what happens when
+      <select id="flow"></select></label>
+    <label class="check"><input type="checkbox" id="plan"> Show UK and EU changes</label>
+    <div class="zoom"><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button><button id="fit">Fit</button><button id="clear">Clear</button></div>
+  </div>
+  <div class="layout">
+    <div>
+      <div class="map" id="map"><svg id="g" role="group" aria-label="Code map. Select a box to see what it calls and what calls it."></svg></div>
+      <ul class="key">
+        <li style="--c:var(--soft);--b:var(--node)">Code</li>
+        <li style="--c:var(--data-line);--b:var(--data)">Table or file</li>
+        <li style="--c:var(--ext-line);--b:var(--ext)">Outside our code</li>
+        <li class="pk" hidden style="--c:var(--chg);--b:var(--chg-bg)">Would change</li>
+        <li class="pk" hidden style="--c:var(--new);--b:var(--new-bg)">Would be new</li>
+      </ul>
+    </div>
+    <aside id="panel" aria-live="polite"></aside>
+  </div>
+</main>
+<script>
+const CW = 225, X0 = 36, NW = 196, NH = 46, RH = 64, HEAD = 40, GAP = 22, TX = 1430, TW = 262;
+const LANES = [["Start and update", 2, "LedgerLens.command"], ["Add and delete companies", 4, "web.py, watchlist.py"], ["Find new filings", 4, "edgar/finder.py, edgar/client.py"],
+  ["Download", 2, "downloader.py"], ["Read and check", 7, "processor.py, reader/, validator.py"], ["Make searchable", 2, "passages.py, embedding.py"], ["Answer agents", 6, "mcp_server.py, search.py, reader_role.py"]];
+// key: [title, subtitle, lane, column, row, kind, file, description, {plan}]
+const N = {
+ launcher:["LedgerLens.command","double-click to start",0,0,0,"","LedgerLens.command","Shell script. Starts what is stopped, applies migrations, runs the four update commands in order and prints a summary. If the SEC cannot be reached it skips discover and download. A failed step does not stop the next ones."],
+ cli:["_main()","python -m ledgerlens …",0,0,1,"","__main__.py","The command line. Each command opens one owner connection and calls one function: discover, download, process, index, search, watch, setup-reader. The mcp command never uses the owner account."],
+ containers:["Colima + Docker","ledgerlens-db, -viewer",0,1,0,"ext","","Two containers. ledgerlens-db is Postgres 17 with pgvector on 127.0.0.1:5433. ledgerlens-viewer is pgweb in read-only mode on 127.0.0.1:8081; it can show every table."],
+ lock:["data/.update.lock","one update at a time",0,1,1,"data","","A symlink holding the process number and its start time. Creating it is atomic, and a lock left by a crash is recognised and ignored."],
+ migrate:["migrate()","SQL files, once each",0,2,0,"","db.py","Applies migrations/0001 to 0007 in name order and records each name."],
+ logs:["data/logs/","20 newest kept",0,2,1,"data","","One log per update, with the full output of every step."],
+
+ html:["web.html","127.0.0.1:8082",1,0,0,"","web.html","The page in your browser: form, table of companies, progress and the delete dialog.",{c:"London, Amsterdam and Paris would become real choices, with a step to confirm the company."}],
+ radd:["add()","POST /api/companies",1,1,0,"","web.py","Checks the request, refuses LSE, and answers with a plain message if the SEC or the database fails.",{c:"Today it refuses LSE with a fixed message."}],
+ wadd:["_add()","",1,2,0,"","web.py","Checks the exchange, adds the company, then starts an update."],
+ chk:["check_exchange()","is it listed there?",1,3,0,"","web.py","Looks the ticker up in the SEC's exchange list and refuses a mismatch.",{c:"Non-US exchanges would go to the new company lookup instead."}],
+ rstat:["status()","GET /api/status",1,1,1,"","web.py","Companies, document counts and the lines printed by the running update."],
+ comps:["_companies()","",1,2,1,"","web.py","One query: each company with its documents, how many still wait, and the newest date."],
+ addc:["add_company()","max 25 active",1,3,1,"","watchlist.py","Finds the company number (CIK) for the ticker, creates or reactivates the company, and warns about forms we skip.",{c:"Saves country 'US' for every company, AstraZeneca included. It would store the real country and more identifiers (LEI)."}],
+ rdel:["delete()","DELETE /api/companies/{id}",1,1,2,"","web.py","Refuses while an update is running."],
+ wdel:["_delete()","holds the update lock",1,2,2,"","web.py","Takes the lock, deletes the rows, removes original files no other company uses, then shrinks the database."],
+ delc:["delete_company()","",1,3,2,"","watchlist.py","Deletes documents first, then the company. Blocks, figures, trades, passages and quarantine go with the documents automatically."],
+ upd:["Updater._run()","background thread",1,1,3,"","web.py","Runs LedgerLens.command --no-open and keeps every line it prints for the page."],
+ shr:["_shrink()","VACUUM FULL",1,3,3,"","web.py","Gives disk space back. Waits up to 30 seconds for the tables; if they stay busy, the space is reused later instead."],
+
+ disc:["discover()","every active company",2,0,0,"","watchlist.py","For each active company, asks for filings it does not have yet and queues them. Commits company by company. An SEC block stops the run and keeps what was found.",{c:"Only takes companies with country 'US' and a CIK. That filter would be replaced by the source rule."}],
+ find:["find_documents()","13 form types",2,1,0,"","edgar/finder.py","Keeps the wanted forms inside the chosen years, skips filings already known, and adds exhibits.",{c:"20-F and 6-K are in UNSUPPORTED_FORMS today: counted for a warning, never queued. They would move to the wanted list, with a filter for routine 6-Ks."}],
+ fil:["_filings()","recent + older pages",2,2,0,"","edgar/finder.py","Reads the company's filing list, following older pages only when the chosen years need them."],
+ exh:["_exhibits()","EX-99 of 8-K, EX-13 of 10-K",2,2,1,"","edgar/finder.py","Opens the filing's index page and picks the exhibits. If the page cannot be read, nothing of that filing is queued and the next run tries again.",{c:"6-K announcements often carry their content in exhibits, so 6-K would be added to the EXHIBITS table."}],
+ get:["get(), get_json()","spots block pages",2,3,0,"","edgar/finder.py","Every lookup goes through here. A 403, a 429 or the SEC's block page stops the run."],
+ cli2:["EdgarClient.get()","100 MB, 5 min limits",2,4,0,"","edgar/client.py","The only way out to the SEC. Uses https, refuses any host that is not sec.gov, and reads the answer as a stream."],
+ slot:["_reserve_slot()","8 requests per second",2,4,1,"","edgar/client.py","Hands out sending times through a locked file, so several processes share one limit."],
+ rate:["data/edgar-rate-limit","",2,5,1,"data","","Holds the last sending time given out."],
+ rule:["choose source","per kind of document",2,1,2,"plan","new","Checks what the company really files. SEC annual report if there is one, otherwise the UK or EU report. One annual report per year."],
+ xfind:["find_xbrl_reports()","English, no duplicates",2,2,2,"plan","new","Looks for annual reports by LEI. Drops copies filed in several countries and takes the period from the report itself, because the index is sometimes wrong. The name is a placeholder."],
+ xcli:["second web client","slow, retries",2,4,2,"plan","new","EdgarClient refuses every host except sec.gov, so European sources need their own client. It must retry: many of our test connections failed."],
+ look:["company lookup","ticker + exchange → name",2,3,3,"plan","new","Turns AZN in London into a company name and its LEI. You confirm the match once."],
+
+ tick:["company_tickers.json","ticker → CIK",1,5,1,"ext","www.sec.gov","The SEC's list of tickers. company_tickers_exchange.json adds the exchange."],
+ subs:["submissions/CIK….json","a company's filing list",1,5,3,"ext","data.sec.gov","All filings of one company, newest first, with older pages in separate files."],
+ arch:["Archives/edgar/data/…","index pages and files",2,5,0,"ext","www.sec.gov","The filing index pages and the documents themselves."],
+ fxo:["filings.xbrl.org","UK and EU annual reports",2,5,2,"plan","outside","Free collection of tagged annual reports. No Germany or Ireland."],
+ figi:["OpenFIGI, GLEIF","names and LEIs",2,5,3,"plan","outside","OpenFIGI turns ticker and exchange into a name. GLEIF has the LEI register. Both answered without a key in our test."],
+
+ down:["download_pending()","newest first",3,0,0,"","downloader.py","Claims one queued document at a time, stores the file, records its fingerprint. Retries later with growing waits, at most 5 attempts.",{c:"Its query only takes source = 'edgar'. Other sources would sit in the queue forever."}],
+ fet:["_fetch()","sorts errors",3,1,0,"","downloader.py","Decides whether an error is a block, permanent (404) or worth retrying.",{c:"Would use the client that fits the document's source."}],
+ sto:["_store(), _write()","named by sha256",3,2,0,"","downloader.py","Writes to a temporary file and swaps it in, so a half-written original never exists. Identical files are kept once."],
+ rep:["repair()","download --repair",3,0,1,"","downloader.py","Checks every original against its fingerprint and fetches damaged or missing ones again. Different bytes never replace the original."],
+
+ proc:["process_pending()","oldest first",4,0,0,"","processor.py","Claims one downloaded document, checks its fingerprint, reads it, validates it and stores it in one transaction. A bad document fails alone."],
+ main:["_main_original()","EX-13 only",4,1,0,"","processor.py","Loads the 10-K of the same filing. Without it the EX-13 is left for later, because its dates and currencies are defined in the 10-K."],
+ f4:["read_form4()","XML insider forms",4,1,1,"","reader/form4.py","One table block per reported row and one trade per reporting owner."],
+ rh:["read_html()","all other documents",4,1,2,"","reader/html.py","Parses the page as XML, or as HTML if it is not valid XML, and returns blocks, figures and issues."],
+ walk:["_Reader.walk()","headings, paragraphs",4,2,2,"","reader/html.py","Goes through the page in reading order and builds the heading path of every block."],
+ lay:["fixed_layout.layout()","pages like a PDF",4,3,1,"","reader/fixed_layout.py","Rebuilds paragraphs from lines placed by position on the page.",{c:"ASML's report is not recognised as this kind of page, so its text comes out as 20,734 one-line pieces."}],
+ tab:["_Reader.table()","grid or layout?",4,3,2,"","reader/html.py","Tells data tables from tables used only for layout, and rebuilds rows and columns."],
+ res:["Resources","dates, units",4,2,3,"","reader/ixbrl.py","Looks up the period, unit and dimensions each tagged number points to. For an EX-13 it also reads the 10-K's."],
+ figu:["figure()","one tagged number",4,3,3,"","reader/ixbrl.py","Turns displayed text into an exact value using sign, scale and decimals. It matches by namespace, so US-GAAP and IFRS both work."],
+ val:["validate()","",4,1,4,"","validator.py","Every figure must point at a block of its document. An annual report without figures gets a warning."],
+ conf:["_drop_conflicting()","",4,2,4,"","validator.py","If one document gives two different values for the same fact, both are set aside: we cannot tell which is right."],
+ wr:["_write(), _store()","one transaction",4,1,5,"","processor.py","Removes what an earlier run stored, then inserts blocks, figures and trades, and marks the document parsed."],
+ quar:["_quarantine()","",4,2,5,"","processor.py","Keeps rejected records with the stage and the reason, so nothing disappears silently."],
+ clr:["_clear()","",4,2,6,"","processor.py","Deletes the document's blocks; its figures, trades and passages go with them."],
+
+ idx:["index_pending()","newest first",5,0,0,"","passages.py","Takes parsed documents not indexed yet. Identical text is embedded once."],
+ skip:["is_skipped()","under 4 words",5,1,0,"","passages.py","Leaves out Form 4 row tables and fragments that mean nothing alone."],
+ split:["split_block()","512 tokens at most",5,1,1,"","passages.py","Cuts long blocks at sentence or row ends. Each piece is an exact quote, with a context line in front for the model."],
+ emb:["Embedder","bge-small-en, 384 numbers",5,2,1,"","embedding.py","Local model that turns text into numbers for search by meaning. Nothing leaves your Mac.",{c:"English only. French or German reports would need another model and a full re-index. Not part of the first two stages."}],
+ model:["data/models/","downloaded once",5,5,1,"data","","The model's files."],
+
+ agent:["AI agent","Claude, Codex…",6,0,0,"ext","","Starts python -m ledgerlens mcp and talks to it over standard input and output."],
+ t1:["search_documents()","text",6,1,0,"","mcp_server.py","Finds passages by meaning and keywords, with filters for company, type and dates."],
+ t2:["list_companies()","what is covered",6,1,1,"","mcp_server.py","Companies, document types, date ranges and what is still waiting."],
+ t3:["list_concepts()","which numbers exist",6,1,2,"","mcp_server.py","The names of the figures a company reports."],
+ t4:["get_figures()","numbers",6,1,3,"","mcp_server.py","Current values, with earlier versions when a number was restated."],
+ t5:["get_insider_trades()","Form 4 rows",6,1,4,"","mcp_server.py","Trades, one line per row even if several owners reported it."],
+ t6:["open_source()","the evidence",6,1,5,"","mcp_server.py","The exact block behind a result, its neighbours and a link that highlights the text in the original."],
+ sea:["search()","joins two rankings",6,2,0,"","search.py","Each result scores 1 / (60 + position) in each ranking; the sums decide the order. Identical text appears once."],
+ mean:["_by_meaning()","exact scan",6,3,0,"","search.py","Compares the question with every passage. It avoids the approximate index on purpose: that index missed about 30% of the best results."],
+ keyw:["_by_keywords()","English word forms",6,3,1,"","search.py","Full-text match on any word of the question.",{c:"Uses English word forms, like the stored text. Other languages would match poorly."}],
+ hits:["_hits()","",6,3,2,"","search.py","Loads the winning passages with their company, document and location."],
+ db:["_db(), connect_reader()","read only, checked",6,2,3,"","reader_role.py","All six tools connect here with a separate account that can only SELECT. The server refuses to run if that account could write."],
+ frag:["_text_fragment()","",6,2,5,"","mcp_server.py","Builds the highlight link only after checking it against the stored original."],
+};
+const T = { // tables: title, lane, columns, description, plan
+ raw:["data/raw/<2 hex>/<sha256>",3,["original files, untouched"],"The downloaded originals, named by their fingerprint."],
+ schema_migrations:["schema_migrations",0,["name  PK","applied_at"],"Which SQL files have run."],
+ entities:["entities",1,["id  PK","kind  company | fund","name","country"],"One row per company.",{c:"One company stays one row, however many places it files in."}],
+ entity_identifiers:["entity_identifiers",1,["scheme, value  PK","entity_id  → entities"],"CIK and ticker today.",{c:"The key is (scheme, value), so ticker BA can exist once. The exchange must become part of it: Boeing and BAE Systems both use BA. LEI becomes a new scheme."}],
+ watchlist:["watchlist",1,["entity_id  PK → entities","backfill_years  5","doc_types","active"],"Which companies are followed and how far back."],
+ documents:["documents",2,["id  PK","entity_id  → entities","source, source_doc_id","filing_ref, doc_type","url, published_at, period_end","sha256, storage_path","status  queued|downloaded|parsed","attempts, next_attempt_at","indexed_at"],"One row per file, and also the work queue. A failed document gets status failed. Unique per company, source and file.",{c:"No new columns needed: source already exists, with 'edgar' as its only value today."}],
+ blocks:["blocks",4,["id  PK","document_id  → documents","seq, parent_seq","kind  heading|paragraph|table|fact","section, page","anchor  place in the original","text, table_data"],"The smallest pieces of a document. Everything else points here."],
+ figures:["figures",4,["block_id  → blocks","entity_id  → entities","concept, value, unit","period_start, period_end","dimensions, decimals","method  xbrl"],"One row per tagged number."],
+ insider_trades:["insider_trades",4,["block_id  → blocks","entity_id  → entities","insider_name, relationship","trade_date, code","shares, price, shares_after"],"One row per reporting owner and reported row (main columns shown)."],
+ quarantine:["quarantine",4,["document_id  → documents","block_id  → blocks","stage, reason, payload"],"What was rejected and why."],
+ passages:["passages",5,["block_id  → blocks","text, context","embedding  vector(384)","tsv  English full text"],"Searchable pieces of text."],
+ cur_fig:["current_figures",6,["view on figures"],"One row per fact: the newest value, unless a rounded one would hide a more precise value it agrees with."],
+ cur_tra:["current_insider_trades",6,["view on insider_trades"],"Leaves out a row only when a later amendment restates exactly that row."],
+};
+const calls = `launcher>containers launcher>lock launcher>logs launcher>migrate launcher>cli cli>disc cli>down cli>rep cli>proc cli>idx cli>addc cli>sea
+html>radd html>rstat html>rdel radd>wadd wadd>chk wadd>addc wadd>upd rstat>comps rstat>upd rdel>wdel wdel>delc wdel>shr wdel>lock upd>launcher chk>get addc>get
+disc>find find>fil find>exh fil>get exh>get get>cli2 cli2>slot slot>rate cli2>tick cli2>subs cli2>arch
+down>fet down>sto rep>fet rep>sto fet>cli2
+proc>main proc>f4 proc>rh proc>val proc>wr proc>quar proc>clr rh>walk rh>res walk>lay walk>tab tab>figu walk>figu figu>res val>conf wr>clr wr>quar
+idx>skip idx>split idx>emb split>emb emb>model
+agent>t1 agent>t2 agent>t3 agent>t4 agent>t5 agent>t6 t1>sea t1>db t2>db t3>db t4>db t5>db t6>db t6>frag sea>emb sea>mean sea>keyw sea>hits`;
+const data = `migrate>schema_migrations comps>entities comps>entity_identifiers comps>watchlist comps>documents addc>entities addc>entity_identifiers addc>watchlist delc>documents delc>entities wdel>raw
+shr>passages shr>blocks shr>figures shr>insider_trades disc>watchlist disc>entity_identifiers disc>entities disc>documents down>documents rep>documents rep>raw sto>raw
+proc>documents proc>raw main>documents main>raw wr>documents wr>blocks wr>figures wr>insider_trades quar>quarantine clr>blocks clr>quarantine
+idx>documents idx>blocks idx>passages mean>passages keyw>passages hits>passages hits>blocks hits>documents hits>entities
+t2>entities t2>entity_identifiers t2>watchlist t2>documents t2>figures t2>insider_trades t3>figures t4>cur_fig t4>figures t4>blocks t4>documents t5>cur_tra t5>blocks t5>documents t6>blocks t6>documents t6>entities frag>raw figures>cur_fig insider_trades>cur_tra`;
+const planned = `disc>rule rule>find rule>xfind xfind>xcli xcli>fxo chk>look look>figi look>addc fet>xcli`;
+const parse = (s, k) => s.trim().split(/\s+/).map(p => [...p.split(">"), k]);
+const EDGES = [...parse(calls, ""), ...parse(data, "data"), ...parse(planned, "plan")];
+const FLOWS = [
+ ["You add a company", [["html","You type a ticker and pick an exchange."],["radd","The request is checked."],["chk","The SEC's exchange list confirms the ticker."],["addc","The company number is found."],["entity_identifiers","CIK and ticker are saved."],["watchlist","The company is now followed."],["upd","An update starts in the background."],["launcher","The normal update runs for every company."]]],
+ ["An update runs", [["launcher","Takes the lock and starts what is stopped."],["migrate","New SQL files are applied."],["disc","Each company is checked for new filings."],["documents","New files are queued."],["down","Each queued file is fetched."],["raw","The original is kept."],["proc","Each original is read and checked."],["blocks","Text, tables and tagged facts are stored."],["idx","New text is cut into passages."],["passages","Everything is searchable."]]],
+ ["IBM files a 10-K with an EX-13", [["find","A new 10-K is seen."],["exh","Its index page lists an EX-13."],["documents","Both files are queued."],["raw","Both originals are kept."],["proc","The EX-13's turn comes."],["main","The 10-K of the same filing is loaded."],["res","Dates and units are taken from the 10-K."],["figu","About 3,500 numbers per report get their value and period."],["val","Contradictions are set aside."],["figures","The rest is stored."]]],
+ ["An agent searches for text", [["agent","Asks a question."],["t1","Checks the filters."],["db","Connects as the read-only account."],["sea","Runs two searches."],["emb","The question becomes 384 numbers."],["mean","Closest passages by meaning."],["keyw","Best matches by words."],["hits","The winners are loaded with their source."],["t6","The agent opens the exact block to cite it."]]],
+ ["An agent asks for a number", [["agent","Asks for IBM's revenue."],["t3","Finds the name of the figure."],["t4","Asks for the values."],["db","Connects as the read-only account."],["cur_fig","Current value for each period."],["figures","Earlier versions, if it was restated."],["blocks","Where the number is in the document."],["t6","The agent opens the source."]]],
+ ["You delete a company", [["html","You confirm in the dialog."],["rdel","Refused if an update is running."],["wdel","Takes the update lock."],["lock","No update can start now."],["delc","Documents and company are deleted."],["documents","Blocks, figures, trades and passages go with them."],["raw","Files no other company uses are removed."],["shr","Disk space is given back."]]],
+ ["Planned: you add BAE Systems from London", [["html","You type BA and pick London."],["chk","Not a US exchange, so it goes to the new lookup."],["look","Finds BAE Systems plc, not Boeing. You confirm."],["entity_identifiers","Saves the ticker with its exchange, and the LEI."],["rule","BAE files no annual report with the SEC."],["xfind","Its UK annual report is found."],["xcli","Fetched with retries."],["raw","The original is kept, as always."],["rh","The same reader handles it."],["figures","Stored in the same table."]], true],
+];
+// geometry
+const P = {}; let y = 10; const laneY = LANES.map(l => { const t = y; y += HEAD + l[1] * RH + GAP; return t; });
+for (const k in N) { const [, , l, c, r] = N[k]; P[k] = {x: X0 + c * CW, y: laneY[l] + HEAD + r * RH, w: NW, h: NH}; }
+let ty = 0;
+["schema_migrations","entities","entity_identifiers","watchlist","documents","raw","blocks","figures","insider_trades","quarantine","passages","cur_fig","cur_tra"].forEach(k => {
+  const h = 30 + T[k][2].length * 17 + 6; ty = Math.max(ty + 14, laneY[T[k][1]] + HEAD); P[k] = {x: TX, y: ty, w: TW, h}; ty += h; });
+const W = TX + TW + 24, H = Math.max(y, ty + 20);
+let sel = null, flow = -1, plan = false, z = 1;
+const $ = i => document.getElementById(i);
+const info = k => N[k] ? {t: N[k][0], s: N[k][1], kind: N[k][5], file: N[k][6], d: N[k][7], c: N[k][8]?.c} : {t: T[k][0], kind: "data", file: k === "raw" ? "" : k.startsWith("cur_") ? "database view" : "database table", d: T[k][3], c: T[k][4]?.c};
+const shown = k => plan || info(k).kind !== "plan";
+const edges = () => EDGES.filter(e => plan || e[2] !== "plan");
+function path(a, b) { const A = P[a], B = P[b], ay = A.y + A.h / 2, by = B.y + B.h / 2;
+  if (A.x === B.x) { const left = A.x === X0, x = left ? A.x : A.x + A.w, d = left ? -Math.min(30, 14 + Math.abs(by - ay) / 60) : 24; return `M${x} ${ay}C${x + d} ${ay} ${x + d} ${by} ${x} ${by}`; }
+  if (B.x > A.x) { const x1 = A.x + A.w, x2 = B.x, m = Math.max(24, (x2 - x1) / 2); return `M${x1} ${ay}C${x1 + m} ${ay} ${x2 - m} ${by} ${x2} ${by}`; }
+  const x1 = A.x, x2 = B.x + B.w, m = Math.max(24, (x1 - x2) / 2); return `M${x1} ${ay}C${x1 - m} ${ay} ${x2 + m} ${by} ${x2} ${by}`; }
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function draw() {
+  const E = edges(), steps = flow >= 0 ? FLOWS[flow][1].map(s => s[0]) : [];
+  const near = new Set(sel ? [sel] : steps); if (sel) E.forEach(([a, b]) => { if (a === sel) near.add(b); if (b === sel) near.add(a); });
+  const on = ([a, b]) => sel ? a === sel || b === sel : near.has(a) && near.has(b);
+  let h = `<defs><marker id="a" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>`;
+  LANES.forEach((l, i) => h += `<rect class="lane" x="8" y="${laneY[i]}" width="${TX - 40}" height="${HEAD + l[1] * RH + 4}" rx="10"/><text class="lt" x="${X0}" y="${laneY[i] + 25}">${l[0]}<tspan class="ls" dx="12">${l[2]}</tspan></text>`);
+  [...E].sort((p, q) => on(p) - on(q)).forEach(e => h += `<path class="e ${e[2]} ${on(e) ? "on" : ""}" d="${path(e[0], e[1])}" marker-end="url(#a)"/>`);
+  for (const k in P) { if (!shown(k)) continue; const p = P[k], i = info(k), cls = [i.kind, plan && i.c ? "chg" : "", near.has(k) ? "on" : "", k === sel ? "sel" : ""].join(" ");
+    h += `<g class="n ${cls}" data-k="${k}" tabindex="0" role="button" aria-label="${esc(i.t)}"><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="6"/>`;
+    h += T[k] ? `<text class="t" x="${p.x + 12}" y="${p.y + 20}">${esc(i.t)}</text>` + T[k][2].map((c, j) => `<text class="c" x="${p.x + 12}" y="${p.y + 39 + j * 17}">${esc(c)}</text>`).join("")
+      : `<text class="t" x="${p.x + 10}" y="${p.y + (i.s ? 19 : 28)}">${esc(i.t)}</text><text class="s" x="${p.x + 10}" y="${p.y + 36}">${esc(i.s)}</text>`;
+    const n = sel ? -1 : steps.indexOf(k); if (n >= 0) h += `<g class="b"><circle cx="${p.x}" cy="${p.y}" r="11"/><text x="${p.x}" y="${p.y + 4}">${n + 1}</text></g>`;
+    h += "</g>"; }
+  const g = $("g"); g.innerHTML = h; g.setAttribute("viewBox", `0 0 ${W} ${H}`); g.setAttribute("width", W * z); g.setAttribute("height", H * z); g.setAttribute("class", near.size ? "focus" : "");
+  document.querySelectorAll(".pk").forEach(e => e.hidden = !plan); $("plan").checked = plan; $("flow").value = sel ? -1 : flow;
+  const li = k => `<li><button class="link" data-go="${k}">${esc(info(k).t)}</button></li>`;
+  const uniq = a => [...new Set(a)];
+  if (sel) { const i = info(sel), out = E.filter(e => e[0] === sel), inn = E.filter(e => e[1] === sel);
+    const list = (t, a) => a.length ? `<h3>${t}</h3><ul>${uniq(a).map(li).join("")}</ul>` : "";
+    $("panel").innerHTML = `<h2>${esc(i.t)}</h2>${i.file ? `<p class="file">${i.file}</p>` : ""}<p>${esc(i.d)}</p>` +
+      (plan && (i.c || i.kind === "plan") ? `<p class="plannote ${i.kind === "plan" ? "new" : ""}"><strong>${i.kind === "plan" ? "Not built yet." : "UK and EU: "}</strong> ${i.c ? esc(i.c) : ""}</p>` : "") +
+      list("Used by", inn.map(e => e[0])) + list("Uses", out.filter(e => !T[e[1]]).map(e => e[1])) + list(T[sel] ? "Feeds" : "Reads or writes", out.filter(e => T[e[1]]).map(e => e[1]));
+  } else if (flow >= 0) $("panel").innerHTML = `<h2>${FLOWS[flow][0]}</h2><p></p><ol>${FLOWS[flow][1].map(([k, t]) => `<li><span><button class="link" data-go="${k}">${esc(info(k).t)}</button><br>${t}</span></li>`).join("")}</ol>`;
+  else $("panel").innerHTML = `<h2>How to read it</h2><p>Each row is one job, read from left to right. The database tables are on the right. An arrow points from the code to what it uses.</p><p>Select a box to see its connections, or follow a whole journey with the menu above. Drag to move around.</p>`;
+}
+function show(k) { const m = $("map"), p = P[k]; m.scrollTo({left: (p.x + p.w / 2) * z - m.clientWidth / 2, top: (p.y + p.h / 2) * z - m.clientHeight / 2}); }
+function pick(k, move) { sel = k; if (!shown(k)) plan = true; draw(); if (move) show(k); }
+const fit = () => { z = Math.max(.35, ($("map").clientWidth - 4) / W); };
+$("flow").innerHTML = `<option value="-1">Choose one</option>` + FLOWS.map((f, i) => `<option value="${i}">${f[0]}</option>`).join("");
+$("flow").onchange = e => { flow = +e.target.value; sel = null; if (flow >= 0) { plan = !!FLOWS[flow][2]; fit(); } draw(); $("map").scrollTo(0, 0); };
+$("plan").onchange = e => { plan = e.target.checked; if (!plan) { if (sel && !shown(sel)) sel = null; if (flow >= 0 && FLOWS[flow][2]) flow = -1; } draw(); };
+const zoom = f => { const m = $("map"), cx = (m.scrollLeft + m.clientWidth / 2) / z, cy = (m.scrollTop + m.clientHeight / 2) / z; z = Math.min(2, Math.max(.35, z * f)); draw(); m.scrollTo(cx * z - m.clientWidth / 2, cy * z - m.clientHeight / 2); };
+$("in").onclick = () => zoom(1.25); $("out").onclick = () => zoom(.8); $("fit").onclick = () => { fit(); draw(); }; $("clear").onclick = () => { sel = null; flow = -1; draw(); };
+$("panel").onclick = e => { const b = e.target.closest("[data-go]"); if (b) { pick(b.dataset.go, true); } };
+let drag = null, moved = false; const m = $("map");
+m.onpointerdown = e => { if (e.pointerType !== "mouse" || e.button) return; drag = [e.clientX, e.clientY, m.scrollLeft, m.scrollTop]; moved = false; };
+window.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; if (Math.abs(dx) + Math.abs(dy) > 5) { moved = true; m.classList.add("drag"); } if (moved) m.scrollTo(drag[2] - dx, drag[3] - dy); };
+window.onpointerup = () => { drag = null; m.classList.remove("drag"); };
+$("g").onclick = e => { if (moved) { moved = false; return; } const n = e.target.closest(".n"); if (n) pick(n.dataset.k); };
+$("g").onkeydown = e => { const n = e.target.closest(".n"); if (n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); const k = n.dataset.k; pick(k); document.querySelector(`[data-k=${k}]`).focus({preventScroll: true}); } };
+draw();
+</script>
+</body>
+</html>

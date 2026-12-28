@@ -6,6 +6,24 @@ Current state and next steps: `docs/STATUS.md`.
 
 Currently implemented: the database schema, settings and database access, finding and downloading EDGAR filings, reading HTML/inline XBRL filings and Form 4 into blocks, figures and insider trades, storing them with validation and quarantine, and searching their text by meaning and keywords.
 
+## Start and update (one file)
+
+Double-click `LedgerLens.command` in Finder, or run `./LedgerLens.command` in Terminal. It starts Colima (only if it is stopped), the database, the viewer and the page to add companies, applies pending migrations, then runs discover, download, process and index, and opens the page at http://127.0.0.1:8082 (it links to the viewer at http://127.0.0.1:8081). It ends with a short summary (new filings, total documents, newest filing date, problems). If a step fails, the database and viewer stay up and the later steps that still make sense are run; the exit code is 1.
+
+```
+./LedgerLens.command --start-only   # start everything, do not update the data
+./LedgerLens.command --no-open      # do not open the browser
+```
+
+Only one update runs at a time (a second one says so and exits with code 3). The Mac stays awake while it updates. The full output of each run is in `data/logs/` (the 20 latest are kept). The first double-click may ask macOS for permission to open it; if macOS refuses a downloaded copy, right-click it and choose Open once. The script never stops Colima.
+
+## Adding and deleting companies in the browser
+
+Open http://127.0.0.1:8082 (`python -m ledgerlens web`; `LedgerLens.command` starts it and leaves it running). It only answers this computer.
+
+- **Add**: write the ticker, pick the exchange. The exchange is checked against SEC's list, the company is added to the watchlist and `LedgerLens.command` runs to load its filings (it updates the other companies too). LSE is shown but not available: there is no UK source yet.
+- **Delete**: removes the company, its documents and everything taken from them, the original files no other company uses, and gives the disk space back. This differs from `watch remove`, which only stops updates. It cannot run during an update.
+
 ## Setup
 
 Requires Python 3.13 and Docker.
@@ -32,8 +50,8 @@ python -m ledgerlens discover                       # find new filings of watche
 ```
 
 At most 25 active entries (companies and funds together). Re-adding a removed company reactivates it. SEC's ticker list decides who holds a ticker: if another watched company held it, `watch add` moves it to the new one.
-Default forms: 10-K, 10-KT, 10-Q, 8-K (each with its /A amendment, and the EX-99 exhibits of 8-Ks), DEF 14A, 4, 4/A, S-1, 424B4. 20-F, 40-F and 6-K are not collected: `watch add` (one extra SEC request) and `discover` print a `WARNING` on stderr, with how many such filings were skipped; it does not change the exit code.
-`discover` is safe to run often and commits after each company, so stopping it keeps what it found: each file is queued once, per company (a filing listed under two watched companies is stored for both; the original file is kept once). It exits non-zero if anything failed; the rest is still processed. An 8-K whose index page cannot be read (HTTP error) fails alone: nothing of that filing is queued, the company's other filings are, and the next run tries it again. An answer that is not an index page (no file table) fails its filing the same way. If SEC answers 403/429, or serves its block page instead of any page or JSON, the run stops at once, keeps what it found and reports it. A missing `SEC_USER_AGENT` in `watch add`, `discover` and `download` prints one `error:` line and exits 2. Connection errors in `watch add` print one `error:` line and exit 1.
+Default forms: 10-K, 10-KT, 10-Q, 8-K (each with its /A amendment, the EX-99 exhibits of 8-Ks, and the EX-13 of annual reports, where some companies such as IBM put their financial statements), DEF 14A, 4, 4/A, S-1, 424B4. 20-F, 40-F and 6-K are not collected: `watch add` (one extra SEC request) and `discover` print a `WARNING` on stderr, with how many such filings were skipped; it does not change the exit code.
+`discover` is safe to run often and commits after each company, so stopping it keeps what it found: each file is queued once, per company (a filing listed under two watched companies is stored for both; the original file is kept once). It exits non-zero if anything failed; the rest is still processed. An 8-K or annual report whose index page cannot be read (HTTP error) fails alone: nothing of that filing is queued, the company's other filings are, and the next run tries it again. An answer that is not an index page (no file table) fails its filing the same way. If SEC answers 403/429, or serves its block page instead of any page or JSON, the run stops at once, keeps what it found and reports it. A missing `SEC_USER_AGENT` in `watch add`, `discover` and `download` prints one `error:` line and exits 2. Connection errors in `watch add` print one `error:` line and exit 1.
 
 ## Downloading documents
 
@@ -55,7 +73,7 @@ Safe to run often and in parallel. Prints `FAILED ...` lines on stderr and exits
 python -m ledgerlens process [--limit N] [--redo]   # read downloaded documents into blocks, figures and insider trades
 ```
 
-Oldest published first; each document is written in one transaction and then marked `parsed`. Form 4 and 4/A go to the Form 4 reader, everything else to the HTML reader. Prints the counts of documents, blocks, figures, trades and quarantined rows. A document that cannot be read, validated or stored because of its own content (a reader error, a number the database cannot hold, a failed constraint, an original that no longer matches its sha256, no blocks) is marked `failed` with a short reason, gets a `quarantine` row and a `FAILED document <id>: ...` line on stderr, and the run goes on; the command then exits 1. Problems of the environment (lost connection, full disk or memory, permissions, a missing `RAW_DIR`) stop the run, roll back the document being written and mark nothing. A missing original is only reported with a `FAILED` line and its status is left alone; if the first 5 documents are all missing the run stops, as `RAW_DIR` is probably wrong. Fetch missing or damaged originals again with `download --repair`. A relative `RAW_DIR`, and the default `data/raw`, are relative to the project folder, wherever the command is run from.
+Oldest published first; each document is written in one transaction and then marked `parsed`. Form 4 and 4/A go to the Form 4 reader, everything else to the HTML reader. An EX-13 is read together with the 10-K of its filing, which holds the dates and units of its tagged figures; if that original is not available, the EX-13 is reported and left for a later run. Prints the counts of documents, blocks, figures, trades and quarantined rows. A document that cannot be read, validated or stored because of its own content (a reader error, a number the database cannot hold, a failed constraint, an original that no longer matches its sha256, no blocks) is marked `failed` with a short reason, gets a `quarantine` row and a `FAILED document <id>: ...` line on stderr, and the run goes on; the command then exits 1. Problems of the environment (lost connection, full disk or memory, permissions, a missing `RAW_DIR`) stop the run, roll back the document being written and mark nothing. A missing original is only reported with a `FAILED` line and its status is left alone; if the first 5 documents are all missing the run stops, as `RAW_DIR` is probably wrong. Fetch missing or damaged originals again with `download --repair`. A relative `RAW_DIR`, and the default `data/raw`, are relative to the project folder, wherever the command is run from.
 
 Rejected records go to `quarantine` with a stage (`reader` or `validator`), a reason, the block if there is one and the full record as payload; their blocks are kept. Checks: a document without blocks fails; a 10-K, 10-K/A or 10-Q without figures gets a warning row; every reader issue gets a row; a figure or trade must point at a block of its document; tagged figures with the same concept, unit, period and dimensions must agree within rounding (value plus or minus half a unit at its `decimals`), otherwise all conflicting ones are quarantined.
 

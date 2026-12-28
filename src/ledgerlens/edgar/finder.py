@@ -26,7 +26,16 @@ DEFAULT_DOC_TYPES = [
     "S-1",
     "424B4",
 ]
-EIGHT_K = ("8-K", "8-K/A")
+# Exhibits collected with a filing. EX-13 is the annual report to shareholders, where some
+# companies (IBM) put the financial statements their 10-K only refers to.
+EXHIBITS = {
+    "8-K": "EX-99",
+    "8-K/A": "EX-99",
+    "10-K": "EX-13",
+    "10-K/A": "EX-13",
+    "10-KT": "EX-13",
+    "10-KT/A": "EX-13",
+}
 # Forms of foreign companies. Not collected; a company that files them is warned about.
 UNSUPPORTED_FORMS = ("20-F", "40-F", "6-K")
 SUBMISSIONS = "https://data.sec.gov/submissions/"
@@ -116,8 +125,11 @@ def _filings(client: Getter, cik: str, cutoff: date) -> list[dict]:
     ]
 
 
-def _exhibits(client: Getter, cik: int, accession: str) -> list[tuple[str, str, str | None]]:
-    """(filename, type, description) of the EX-99.* files, from the filing's index page."""
+def _exhibits(
+    client: Getter, cik: int, accession: str, wanted: str
+) -> list[tuple[str, str, str | None]]:
+    """(filename, type, description) of the exhibits of type `wanted` (EX-99 is also EX-99.1),
+    from the filing's index page."""
     url = f"{ARCHIVES}{cik}/{accession.replace('-', '')}/{accession}-index.htm"
     try:
         page = lxml.html.fromstring(get(client, url).content)
@@ -130,7 +142,7 @@ def _exhibits(client: Getter, cik: int, accession: str) -> list[tuple[str, str, 
         cells = row.xpath("td")
         doc_type = cells[3].text_content().strip()
         links = cells[2].xpath(".//a/@href")
-        if doc_type.startswith("EX-99") and links:
+        if doc_type.partition(".")[0] == wanted and links:
             found.append((links[0].rsplit("/", 1)[-1], doc_type, cells[1].text_content().strip()))
     return found
 
@@ -146,8 +158,9 @@ def find_documents(
     """Files of the company's filings since `cutoff`, one DocumentRef each. Reads only EDGAR.
 
     Filings in `known_filings` (accession numbers) are skipped, so their index pages are not read.
-    An 8-K whose index page cannot be read (HTTP error, or an answer that is not an index page)
-    is left out entirely and listed in `failed`; the other filings are still found. Raises
+    An 8-K or 10-K whose index page cannot be read (HTTP error, or an answer that is not an
+    index page) is left out entirely and listed in `failed`; the other filings are still found.
+    Raises
     Blocked if SEC blocks us (403, 429, block page), with what was found so far. Other request
     errors are raised.
     """
@@ -179,9 +192,9 @@ def find_documents(
             if main_file.startswith("xsl"):
                 main_file = main_file.rsplit("/", 1)[-1]
             files = [(main_file, f["form"], f["primaryDocDescription"] or None)]
-            if f["form"] in EIGHT_K:
+            if wanted := EXHIBITS.get(f["form"]):
                 try:
-                    files += _exhibits(client, int(cik), accession)
+                    files += _exhibits(client, int(cik), accession, wanted)
                 except (httpx.HTTPStatusError, IndexPageError) as e:
                     found.failed[accession] = f"index page: {describe(e)}"
                     continue

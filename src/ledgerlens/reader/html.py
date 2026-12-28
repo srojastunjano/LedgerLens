@@ -223,9 +223,9 @@ def _heading_level(text: str, run: _Run) -> int | None:
 
 
 class _Reader:
-    def __init__(self, root):
+    def __init__(self, root, main=None):
         self.root = root
-        self.resources = ixbrl.Resources(root)
+        self.resources = ixbrl.Resources(*(r for r in (main, root) if r is not None))
         self.ids = Counter(root.xpath("//@id"))
         self.blocks = []
         self.figures = []
@@ -616,9 +616,11 @@ def _align_spanning(grid: list[dict[int, str]], spans: dict):
                     break
 
 
-def read_html(content: bytes) -> ParsedDocument:
+def read_html(content: bytes, main: bytes | None = None) -> ParsedDocument:
+    """`main` is the filing's main document, for an exhibit whose tagged facts use its contexts
+    and units."""
     root, html_only = _parse(content)
-    reader = _Reader(root)
+    reader = _Reader(root, None if main is None else _parse(main)[0])
     try:
         reader.walk(root, False)
     except RecursionError:

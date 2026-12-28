@@ -98,6 +98,7 @@ def _main(argv: list[str] | None) -> int:
         "LEDGERLENS_READER_PASSWORD) and give it SELECT; safe to repeat",
     )
     commands.add_parser("mcp", help="run the read-only MCP server on stdio")
+    commands.add_parser("web", help="run the local page to add companies (127.0.0.1:8082)")
 
     args = parser.parse_args(argv)
     if args.command == "mcp":  # never connects as the owner
@@ -108,6 +109,11 @@ def _main(argv: list[str] | None) -> int:
         except ReaderError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+        return 0
+    if args.command == "web":
+        from ledgerlens.web import serve as serve_web
+
+        serve_web()
         return 0
     with connect() as conn:
         if args.command == "setup-reader":

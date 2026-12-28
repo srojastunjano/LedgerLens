@@ -10,6 +10,7 @@ from ledgerlens.reader import read_form4, read_html
 from ledgerlens.validator import Flag, Invalid, validate
 
 FORM4_TYPES = ("4", "4/A")
+ANNUAL_EXHIBIT = "EX-13"
 REDO_FAILED = "redo failed, earlier data kept: "
 MISSING_STOP = 5  # this many originals missing before any is found: the folder is wrong
 MESSAGE_CHARS = 300
@@ -48,7 +49,9 @@ def process_pending(
     being written and mark nothing: a missing raw folder, lost connection, disk or memory
     (OSError, MemoryError, database errors other than bad data, constraint and size ones). A
     missing original is reported in the failures but its status is left alone; if the first
-    MISSING_STOP documents are all missing the folder is probably wrong and the run stops.
+    MISSING_STOP documents are all missing the folder is probably wrong and the run stops. An
+    EX-13 is read together with the 10-K of its filing; without that original it is reported
+    and left alone too.
     """
     raw_dir = settings.raw_dir
     if not raw_dir.is_dir():
@@ -83,11 +86,22 @@ def process_pending(
             conn.commit()
             continue
         found_any = True
+        extra = ()
+        if doc_type.partition(".")[0] == ANNUAL_EXHIBIT:
+            main = _main_original(conn, raw_dir, doc_id)
+            if main is None:
+                failures[doc_id] = (
+                    "the original of the 10-K it belongs to is not available; run `download` (or "
+                    "`download --repair`), then `process` again"
+                )
+                conn.commit()
+                continue
+            extra = (main,)
         try:
             if hashlib.sha256(content).hexdigest() != sha256:
                 raise _Failed("reader", "file does not match its stored sha256")
             parsed = _guarded(
-                "reader", (read_form4 if doc_type in FORM4_TYPES else read_html), content
+                "reader", (read_form4 if doc_type in FORM4_TYPES else read_html), content, *extra
             )
             figures, trades, flags = _guarded("validator", validate, doc_type, parsed)
             with conn.transaction():  # rolled back as a whole if anything in it fails
@@ -121,6 +135,24 @@ def process_pending(
             counts["quarantined"] += len(flags)
         conn.commit()
     return counts, failures
+
+
+def _main_original(conn: psycopg.Connection, raw_dir, doc_id: int) -> bytes | None:
+    """The 10-K of the filing that exhibit `doc_id` belongs to, or None if it is not stored
+    intact."""
+    row = conn.execute(
+        "SELECT m.storage_path, m.sha256 FROM documents d JOIN documents m "
+        "ON m.entity_id = d.entity_id AND m.source = d.source AND m.filing_ref = d.filing_ref "
+        "WHERE d.id = %s AND m.doc_type LIKE '10-K%%' AND m.storage_path IS NOT NULL",
+        (doc_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        content = (raw_dir / row[0]).read_bytes()
+    except FileNotFoundError:
+        return None
+    return content if hashlib.sha256(content).hexdigest() == row[1] else None
 
 
 def _guarded(stage: str, step, *args):

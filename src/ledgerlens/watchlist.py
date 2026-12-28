@@ -17,6 +17,10 @@ MAX_ACTIVE = 25
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 
 
+class WatchlistFull(ValueError):
+    """The watchlist has MAX_ACTIVE active entries."""
+
+
 def add_company(
     conn: psycopg.Connection, client: EdgarClient, ticker: str, years: int | None = None
 ) -> tuple[int, str, str | None]:
@@ -60,7 +64,7 @@ def add_company(
     if not (row and row[0]):
         (active,) = conn.execute("SELECT count(*) FROM watchlist WHERE active").fetchone()
         if active >= MAX_ACTIVE:
-            raise ValueError(
+            raise WatchlistFull(
                 f"The watchlist already has {MAX_ACTIVE} active entries. "
                 "Remove one with `watch remove TICKER` first."
             )
@@ -101,6 +105,32 @@ def remove_company(conn: psycopg.Connection, ticker: str) -> str:
     if not row:
         raise ValueError(f"{ticker.upper()} is not on the watchlist")
     return row[0]
+
+
+def delete_company(conn: psycopg.Connection, entity_id: int) -> tuple[str, list[str]]:
+    """Delete a company and everything stored for it. The caller commits.
+
+    Returns (name, originals): the storage paths no other company uses, for the caller to
+    delete after the commit. Raises ValueError if there is no such company.
+    """
+    row = conn.execute("SELECT name FROM entities WHERE id = %s", (entity_id,)).fetchone()
+    if not row:
+        raise ValueError("That company is not in the database")
+    originals = [
+        path
+        for (path,) in conn.execute(
+            "SELECT DISTINCT storage_path FROM documents d "
+            "WHERE entity_id = %(id)s AND storage_path IS NOT NULL AND NOT EXISTS ("
+            "SELECT 1 FROM documents o "
+            "WHERE o.storage_path = d.storage_path AND o.entity_id <> %(id)s)",
+            {"id": entity_id},
+        )
+    ]
+    # Blocks, figures, insider trades, passages and quarantine go with the documents;
+    # identifiers and the watchlist entry go with the entity.
+    conn.execute("DELETE FROM documents WHERE entity_id = %s", (entity_id,))
+    conn.execute("DELETE FROM entities WHERE id = %s", (entity_id,))
+    return row[0], originals
 
 
 def _cutoff(years: int) -> date:
