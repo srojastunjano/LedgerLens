@@ -88,17 +88,19 @@ def _date(text: str, *, end: bool) -> date:
 
 
 class Resources:
-    """The contexts and units of one document, looked up by id."""
+    """The contexts and units of one document, looked up by id. A filing's files share one set,
+    which may all be in another file: `roots` are the files to look in."""
 
-    def __init__(self, root):
+    def __init__(self, *roots):
         self._context_els = {}
         self._unit_els = {}
-        for el in root.iter():
-            if isinstance(el.tag, str) and el.tag.startswith("{" + XBRLI + "}"):
-                if local(el) == "context":
-                    self._context_els[el.get("id")] = el
-                elif local(el) == "unit":
-                    self._unit_els[el.get("id")] = el
+        for root in roots:
+            for el in root.iter():
+                if isinstance(el.tag, str) and el.tag.startswith("{" + XBRLI + "}"):
+                    if local(el) == "context":
+                        self._context_els[el.get("id")] = el
+                    elif local(el) == "unit":
+                        self._unit_els[el.get("id")] = el
         self._contexts = {}
         self._units = {}
 

@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from types import SimpleNamespace
 
@@ -12,11 +13,14 @@ from ledgerlens.edgar.finder import Blocked
 from ledgerlens.watchlist import MAX_ACTIVE, add_company, discover, list_watched, remove_company
 from test_edgar_finder import (
     BLOCK_PAGE,
+    FIXTURES,
     FRGN,
     INDEX_8K,
+    INDEX_10KT,
     JNJ,
     NOT_AN_INDEX,
     FakeEdgar,
+    index_page,
 )
 
 
@@ -132,6 +136,29 @@ def test_discover_queues_each_file_once(conn):
     assert discover(conn, again) == (0, {}, [])
     assert INDEX_8K not in again.requested  # a known 8-K's index page is not read again
     assert conn.execute("SELECT count(*) FROM documents").fetchone()[0] == 10
+
+
+WITH_EX13 = {INDEX_10KT: index_page(("10-KT", "/a/main.htm"), ("EX-13", "/a/annual.htm"))}
+
+
+def test_the_ex13_is_queued_when_a_company_is_added(conn):
+    add_company(conn, FakeEdgar(), "FRGN")
+    discover(conn, FakeEdgar(answers=WITH_EX13))
+    assert [t for t, _ in docs(conn, "%")] == ["10-KT", "EX-13"]
+
+
+def test_the_ex13_is_queued_when_a_watched_company_releases_it(conn):
+    before = json.loads((FIXTURES / "frgn_submissions.json").read_text())
+    recent = before["filings"]["recent"]
+    keep = [i for i, form in enumerate(recent["form"]) if form != "10-KT"]
+    before["filings"]["recent"] = {k: [v[i] for i in keep] for k, v in recent.items()}
+    add_company(conn, FakeEdgar(), "FRGN")
+    discover(conn, FakeEdgar(answers={FRGN: json.dumps(before).encode()}))
+    assert docs(conn, "%") == []
+
+    assert discover(conn, FakeEdgar(answers=WITH_EX13))[0] == 2
+    assert [t for t, _ in docs(conn, "%")] == ["10-KT", "EX-13"]
+    assert discover(conn, FakeEdgar(answers=WITH_EX13))[0] == 0
 
 
 def test_discover_does_not_duplicate_files_already_queued(conn):

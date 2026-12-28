@@ -30,6 +30,11 @@ FRGN = "https://data.sec.gov/submissions/CIK0009999990.json"  # synthetic: no re
 ARCHIVE = "https://www.sec.gov/Archives/edgar/data/200406/"
 INDEX_8K = ARCHIVE + "000020040626000189/0000200406-26-000189-index.htm"
 INDEX_8KA = ARCHIVE + "000020040625000007/0000200406-25-000007-index.htm"
+INDEX_10K = ARCHIVE + "000020040618000005/0000200406-18-000005-index.htm"
+INDEX_10KT = (
+    "https://www.sec.gov/Archives/edgar/data/9999990/"
+    "000999999026000020/0009999990-26-000020-index.htm"
+)
 ROUTES = {
     "https://www.sec.gov/files/company_tickers.json": "company_tickers.json",
     JNJ: "jnj_submissions.json",
@@ -42,12 +47,28 @@ ROUTES = {
 }
 
 
+def index_page(*files):
+    """A filing index page listing (type, href) files."""
+    rows = "".join(
+        f'<tr><td>{i}</td><td>{t}</td><td><a href="{href}">x</a></td><td>{t}</td><td>10</td></tr>'
+        for i, (t, href) in enumerate(files, 1)
+    )
+    return f'<html><body><table class="tableFile">{rows}</table></body></html>'.encode()
+
+
+ANNUAL_INDEXES = {  # annual reports without an EX-13, unless a test answers something else
+    INDEX_10K: index_page(("10-K", "/Archives/x/annual.htm")),
+    INDEX_10KT: index_page(("10-KT", "/Archives/x/annual.htm")),
+}
+
+
 class FakeEdgar:
     """Serves the trimmed real responses in fixtures/edgar. An unknown URL is an error."""
 
     def __init__(self, fail: dict[str, Exception] | None = None, answers: dict | None = None):
         self.fail = fail or {}
-        self.answers = answers or {}  # url -> bytes served instead of the fixture
+        # url -> bytes served instead of the fixture
+        self.answers = ANNUAL_INDEXES | (answers or {})
         self.requested: list[str] = []
 
     def get(self, url: str) -> httpx.Response:
@@ -102,6 +123,35 @@ def test_8k_amendment_exhibits_are_queued_too():
     assert [d.doc_type for d in docs if d.filing_ref == "0000200406-25-000007"] == [
         "8-K/A",
         "EX-99.1",
+    ]
+
+
+def test_annual_report_queues_its_ex13_after_the_main_document():
+    # XBRL files are linked through the viewer (/ix?doc=...), as on IBM's real index pages.
+    page = index_page(
+        ("10-K", "/ix?doc=/Archives/x/main.htm"),
+        ("EX-13", "/ix?doc=/Archives/x/annual_d2.htm"),
+        ("EX-13.1", "/Archives/x/more.htm"),
+        ("EX-99.1", "/Archives/x/other.htm"),
+        ("EX-31.1", "/Archives/x/cert.htm"),
+    )
+    client = FakeEdgar(answers={INDEX_10K: page})
+    main, *exhibits = find("200406", date(2018, 1, 1), ["10-K"], client=client)
+    assert main.doc_type == "10-K"
+    assert [(d.doc_type, d.source_doc_id) for d in exhibits] == [
+        ("EX-13", "0000200406-18-000005/annual_d2.htm"),
+        ("EX-13.1", "0000200406-18-000005/more.htm"),
+    ]
+    assert exhibits[0].url == ARCHIVE + "000020040618000005/annual_d2.htm"
+    assert {d.filing_ref for d in exhibits} == {main.filing_ref}
+
+
+def test_an_8k_with_an_ex13_queues_only_its_ex99():
+    page = index_page(("8-K", "/a/x.htm"), ("EX-13", "/a/y.htm"), ("EX-99", "/a/z.htm"))
+    docs = find("200406", date(2026, 1, 1), ["8-K"], client=FakeEdgar(answers={INDEX_8K: page}))
+    assert [d.doc_type for d in docs if d.filing_ref == "0000200406-26-000189"] == [
+        "8-K",
+        "EX-99",
     ]
 
 
