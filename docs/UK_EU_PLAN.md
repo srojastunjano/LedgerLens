@@ -73,7 +73,7 @@ Se decide por tipo de documento, según lo que la empresa presenta de verdad:
 
 Prueba con AstraZeneca 2025: las 401 cifras IFRS que coinciden en concepto y periodo son idénticas en los dos informes. El de la SEC tiene 3.643 y el británico 530. El lector apartó 30 elementos del 20-F, por revisar.
 
-El esquema se ve en `docs/architecture.html`.
+El esquema general se ve en `docs/architecture.html` y el detalle del código en `docs/architecture-detail.html`.
 
 ## 5. Fases
 
@@ -94,7 +94,15 @@ La fase 2 no incluye resultados semestrales, anuncios ni operaciones de directiv
 - El plan gratis de Neon admite 1 GB, y el límite actual es de 25 empresas y fondos. Más mercados llenan ambos antes.
 - Publicar datos a terceros es más estricto que usarlos en privado. Cada fuente nueva se revisa antes de entrar en la API.
 
-## 7. Decisiones pendientes
+## 7. Decisiones
+
+Tomadas el 2026-12-28:
+
+- **Primero la SEC.** Solo si la empresa no presenta allí se busca en otra fuente.
+- **De los comunicados se guardan los resultados financieros y las noticias importantes.** Los avisos rutinarios se omiten.
+- Las primeras empresas de UK y la UE se elegirán más adelante.
+
+Pendientes:
 
 1. ¿Se acepta filings.xbrl.org como fuente? Recomendado: sí, guardando el archivo original y su huella.
 2. ¿Solo inglés en la fase 2? Recomendado: sí.
