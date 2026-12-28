@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LedgerLens architecture</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: var(--background, light-dark(#ffffff, #14171b));
+    --ink: var(--foreground, light-dark(#1a1f26, #e8ebef));
+    --soft: light-dark(#5b6572, #a3adb9);
+    --line: light-dark(#cfd5dd, #3a424d);
+    --node: light-dark(#f5f7f9, #1e2329);
+    --new: light-dark(#0b6e4f, #5fd0a5); --new-bg: light-dark(#e3f4ed, #14332a);
+    --chg: light-dark(#8a5300, #f0b75e); --chg-bg: light-dark(#fdf1dc, #37290f);
+    --route: light-dark(#1f5fbf, #7fb0ff); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font-sans, system-ui, sans-serif); }
+  main { max-width: 1160px; margin: 0 auto; padding: 24px 16px 40px; }
+  h1 { font-size: 24px; margin: 0 0 16px; }
+  h2 { font-size: 18px; margin: 0 0 8px; line-height: 1.3; }
+  p { margin: 0 0 12px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: end; margin-bottom: 16px; }
+  .field { display: grid; gap: 4px; font-size: 14px; color: var(--soft); border: 0; padding: 0; margin: 0; min-width: 0; }
+  .field legend { padding: 0; margin-bottom: 4px; }
+  .stages { display: flex; flex-wrap: wrap; gap: 4px; }
+  button, select { font: inherit; font-size: 15px; color: var(--ink); background: var(--node); border: 1px solid var(--line);
+    border-radius: 6px; min-height: 40px; padding: 0 12px; cursor: pointer; max-width: 100%; }
+  button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--route); outline-offset: 2px; }
+  .layout { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 900px) { .layout { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+    aside { position: sticky; top: 24px; align-self: start; } }
+  .graph { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 620px; height: auto; }
+  .edge { fill: none; stroke: var(--soft); stroke-width: 1.5; }
+  .edge.off { stroke: var(--line); stroke-dasharray: 4 4; }
+  .edge.route { stroke: var(--route); stroke-width: 3.5; }
+  .n { cursor: pointer; outline: none; }
+  .n rect { pointer-events: all; fill: var(--node); stroke: var(--soft); stroke-width: 1.2; }
+  .n .t { font-size: 15px; font-weight: 600; fill: var(--ink); }
+  .n .s { font-size: 12.5px; fill: var(--soft); }
+  .n.new rect { fill: var(--new-bg); stroke: var(--new); } .n.new .s { fill: var(--new); }
+  .n.chg rect { fill: var(--chg-bg); stroke: var(--chg); } .n.chg .s { fill: var(--chg); }
+  .n.off rect { fill: none; stroke: var(--line); stroke-dasharray: 4 4; } .n.off .t { fill: var(--soft); font-weight: 500; }
+  .n.route rect { stroke: var(--route); stroke-width: 3; }
+  .n.sel rect { stroke-width: 3; }
+  .n:focus-visible rect { stroke: var(--route); stroke-width: 4; }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; color: var(--soft); margin: 8px 0 0; padding: 0; list-style: none; }
+  .key li::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px;
+    border: 1.5px solid var(--c); background: var(--b); }
+  .state { font-size: 14px; font-weight: 600; color: var(--soft); margin-bottom: 4px; }
+  .state.new { color: var(--new); } .state.chg { color: var(--chg); }
+  aside ul, aside ol { margin: 0 0 12px; padding-left: 20px; } aside li { margin-bottom: 6px; }
+  code { font: 14px var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+  section { margin-top: 40px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 600px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); }
+  th { font-size: 14px; color: var(--soft); font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LedgerLens: how it works and how the UK and EU fit in</h1>
+  <div class="bar">
+    <fieldset class="field"><legend>Stage</legend><div class="stages" id="stages"></div></fieldset>
+    <label class="field">Follow a company
+      <select id="company"></select></label>
+  </div>
+  <div class="layout">
+    <div>
+      <div class="graph"><svg id="g" viewBox="0 0 760 800" role="group" aria-label="Architecture graph. Select a box to read about it."></svg></div>
+      <ul class="key">
+        <li style="--c:var(--soft);--b:var(--node)">Working</li>
+        <li style="--c:var(--chg);--b:var(--chg-bg)">Changes in this stage</li>
+        <li style="--c:var(--new);--b:var(--new-bg)">New in this stage</li>
+        <li style="--c:var(--line);--b:transparent">Not built</li>
+      </ul>
+    </div>
+    <aside id="panel" aria-live="polite"></aside>
+  </div>
+  <section>
+    <h2>Which source wins when a company has two</h2>
+    <p>The choice is made per kind of document. Only one annual report per year is kept.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Document</th><th>First choice</th><th>If the company does not file it there</th></tr></thead>
+      <tbody>
+        <tr><td>Annual report</td><td>SEC (20-F or 10-K)</td><td>UK or EU report from filings.xbrl.org</td></tr>
+        <tr><td>Results and announcements</td><td>SEC (6-K or 8-K)</td><td>Nothing at first. UK companies may follow when the UK regulator opens its data service</td></tr>
+        <tr><td>Insider trades</td><td>SEC (Form 4)</td><td>Nothing at first. UK companies may follow when the UK regulator opens its data service</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin-top:16px">Why the SEC goes first: in AstraZeneca's two 2025 reports, the 401 standard tagged figures found in both were identical. The SEC report had 3,643 of them, the UK one 530.</p>
+  </section>
+</main>
+<script>
+const STAGES = ["Today", "1. SEC foreign filers", "2. UK and EU reports", "3. Later"];
+// s: stage where it first works. chg: stages that change it. x is the centre, y the top.
+const N = {
+  page: {t:"Your page", sub:"ticker + exchange", x:380, y:10, w:200, s:0, chg:{2:"London and Amsterdam tickers are accepted. If more than one company could match, you choose."},
+    d:"The page at 127.0.0.1:8082. You add or delete a company here.", code:"web.py, web.html"},
+  match: {t:"Company match", sub:"who is this?", x:380, y:98, w:200, s:0, chg:{1:"Stores the real country. Today every company is saved as US, AstraZeneca included.", 2:"Looks up the company name from the ticker and exchange, then searches for it at the SEC and in filings.xbrl.org. You confirm the match once and it is remembered."},
+    d:"Turns a ticker into one company. A ticker alone is not enough: BA is Boeing in New York and BAE Systems in London.", code:"watchlist.py, table entity_identifiers"},
+  rule: {t:"Source rule", sub:"where do we look?", x:380, y:186, w:200, s:2, chg:{},
+    d:"Checks what the company really files at the SEC, then decides, for each kind of document, whether to use the SEC or a European source. Today everything goes to the SEC, so there is no choice to make.", code:"new, small addition to discover"},
+  sec: {t:"SEC", sub:"US regulator", x:95, y:290, w:168, s:0, chg:{1:"Also collects 20-F annual reports and 6-K announcements. Routine 6-Ks need a filter: HSBC filed 543 in two years.", 3:"Also collects what US ETFs hold (form N-PORT)."},
+    d:"The US regulator. Free and official. Many large European companies file here because their shares also trade in the US.", code:"edgar/finder.py"},
+  fxo: {t:"filings.xbrl.org", sub:"UK + EU annual", x:285, y:290, w:168, s:2, chg:{},
+    d:"A free collection of the annual reports that UK and EU companies file with tagged figures. It is a collector, not a regulator, and it is not complete: Germany and Ireland are missing. Its connection failed often in our tests.", code:"new finder"},
+  fca: {t:"UK regulator", sub:"FCA archive", x:475, y:290, w:168, s:3, chg:{},
+    d:"The official UK archive: annual and half-year reports and announcements. Its terms allow any lawful use. A data service for programs is announced, with no date.", code:"new finder, waits for the FCA"},
+  esap: {t:"EU portal", sub:"ESAP, July 2027", x:665, y:290, w:168, s:3, chg:{},
+    d:"One official access point for company information across the EU. It opens to the public in July 2027. We have not found out whether programs will be able to use it.", code:"new finder, if possible"},
+  down: {t:"Download", sub:"keeps the original", x:380, y:394, w:200, s:0, chg:{2:"Accepts sources other than the SEC and retries weak connections."},
+    d:"Fetches each file and keeps the untouched original with a fingerprint.", code:"downloader.py"},
+  read: {t:"Read and check", sub:"text, tables, figures", x:380, y:482, w:200, s:0, chg:{1:"Check why 30 items in AstraZeneca's 20-F were set aside.", 2:"Joins lines in reports that come out cut line by line, such as ASML's."},
+    d:"Splits a report into paragraphs, tables and figures, and sets doubtful ones aside. It already reads European reports: figures use a world standard (IFRS) with the same kind of tags.", code:"reader/, processor.py, validator.py"},
+  db: {t:"Database", sub:"every figure has a source", x:380, y:570, w:200, s:0, chg:{2:"Tickers are stored with their exchange, so London's BA and New York's BA can both exist."},
+    d:"One Postgres database on your Mac. The main tables already fit Europe: a company can have several identifiers, and each document records where it came from.", code:"Postgres + pgvector, port 5433"},
+  idx: {t:"Search index", sub:"English only", x:135, y:658, w:180, s:0, chg:{},
+    d:"Lets agents search by meaning and by keyword. It works in English only, so reports in French or German would be hard to find.", code:"passages.py, embedding.py, search.py"},
+  mcp: {t:"Agent access", sub:"MCP, read only", x:380, y:658, w:200, s:0, chg:{},
+    d:"Six read-only tools that Claude, Codex and other agents use. They work the same whatever the source, which is why the expansion does not need new tools for company reports.", code:"mcp_server.py"},
+  view: {t:"Data viewer", sub:"browse the tables", x:625, y:658, w:180, s:0, chg:{},
+    d:"A ready-made page to look at the tables, at 127.0.0.1:8081.", code:"pgweb"},
+  ai: {t:"AI agents", sub:"ask and cite", x:380, y:742, w:200, s:0, chg:{},
+    d:"Claude, Codex or another agent asks a question and gets evidence with a link to the original document. LedgerLens never says what to buy or sell.", code:""},
+};
+const E = [["page","match"],["match","rule"],["rule","sec"],["rule","fxo"],["rule","fca"],["rule","esap"],["sec","down"],["fxo","down"],["fca","down"],["esap","down"],["down","read"],["read","db"],["db","idx"],["db","mcp"],["db","view"],["mcp","ai"]];
+const TAIL = ["down","read","db","idx","mcp","ai"];
+const C = [
+  {n:"Johnson & Johnson (US)", stage:0, via:"sec", steps:["Ticker JNJ is found in the SEC list.","It files 10-K, 10-Q and 8-K there.","All of it is collected today."]},
+  {n:"AstraZeneca (London + US)", stage:1, via:"sec", steps:["Its ticker AZN is in the SEC list, so it has an SEC number.","It files a 20-F each year, so the SEC is used for the annual report.","The UK annual report is skipped: it would repeat the same figures.","Today you only have its 9 insider trade forms, because we skip 20-F and 6-K."]},
+  {n:"HSBC (London HSBA, US HSBC)", stage:2, via:"sec", steps:["HSBA is not in the SEC list, because its US ticker is HSBC.","The name behind HSBA in London is HSBC Holdings plc, which is in the SEC list.","You confirm it is the same company. Both tickers now point to it.","The SEC is used. If you type HSBC instead, phase 1 is enough."]},
+  {n:"BAE Systems (London BA)", stage:2, via:"fxo", steps:["BA in the SEC list is Boeing, so the exchange has to decide.","The name behind BA in London is BAE Systems plc.","BAE is in the SEC list too, as BAESY, but it files no annual report there. Being listed is not enough: we check what it really files.","So its UK annual report is taken from filings.xbrl.org. Announcements wait for the UK regulator."]},
+  {n:"LVMH (Paris)", stage:2, via:"fxo", steps:["It is not in the SEC's ticker list.","filings.xbrl.org has its annual report. The 2024 one we tested is in French.","Its figures can be read (566), but text search works poorly until another language is supported."]},
+  {n:"Siemens (Germany)", stage:3, via:"esap", steps:["It is not in the SEC's ticker list.","filings.xbrl.org does not cover Germany.","No source yet. The EU portal may solve it after July 2027.","SAP is different: it is German but files with the SEC, so phase 1 covers it."]},
+];
+let stage = 0, sel = "match", comp = -1;
+const $ = id => document.getElementById(id), H = 48;
+const status = k => { const n = N[k]; return n.s > stage ? "off" : n.s === stage && stage > 0 ? "new" : n.chg[stage] ? "chg" : ""; };
+const LABEL = {"":"Working", new:"New in this stage", chg:"Changes in this stage", off:"Not built at this stage"};
+const route = () => comp < 0 ? [] : ["page","match","rule",C[comp].via,...TAIL];
+function draw() {
+  const r = route(); let h = "";
+  const edge = (a, b, cls) => { const A = N[a], B = N[b], y1 = A.y + H, y2 = B.y, m = (y1 + y2) / 2;
+    return `<path class="edge ${cls}" d="M${A.x} ${y1}C${A.x} ${m} ${B.x} ${m} ${B.x} ${y2 - 5}" marker-end="url(#${cls === "route" ? "ar" : "a"})"/>`; };
+  const list = E.map(([a, b]) => { const on = r.includes(a) && r.includes(b);
+    return [on, edge(a, b, on ? "route" : status(a) === "off" || status(b) === "off" ? "off" : "")]; });
+  // Before the rule exists, the match goes straight to the SEC.
+  if (stage < 2) { const on = r.includes("sec"); list.push([on, `<path class="edge ${on ? "route" : ""}" d="M280 122C140 122 95 190 95 285" marker-end="url(#${on ? "ar" : "a"})"/>`]);
+    list.forEach((e, i) => { if (E[i] && E[i].includes("rule")) e[1] = edge(...E[i], "off"); }); }
+  list.sort((p, q) => p[0] - q[0]);
+  h += `<defs>${[["a","--soft"],["ar","--route"]].map(([i, c]) => `<marker id="${i}" viewBox="0 0 8 8" refX="5" refY="4" markerWidth="${i === "a" ? 7 : 4}" markerHeight="${i === "a" ? 7 : 4}" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(${c})"/></marker>`).join("")}</defs>`;
+  h += list.map(e => e[1]).join("");
+  for (const k in N) { const n = N[k], st = status(k), on = r.includes(k) && !(k === "rule" && stage < 2);
+    h += `<g class="n ${st} ${on ? "route" : ""} ${k === sel && comp < 0 ? "sel" : ""}" data-k="${k}" tabindex="0" role="button" aria-label="${n.t}, ${LABEL[st]}">
+      <rect x="${n.x - n.w / 2}" y="${n.y}" width="${n.w}" height="${H}" rx="8"/>
+      <text class="t" text-anchor="middle" x="${n.x}" y="${n.y + 20}">${n.t}</text><text class="s" text-anchor="middle" x="${n.x}" y="${n.y + 38}">${n.sub}</text></g>`; }
+  $("g").innerHTML = h;
+  $("stages").innerHTML = STAGES.map((s, i) => `<button data-s="${i}" aria-pressed="${i === stage}">${s}</button>`).join("");
+  $("company").value = comp;
+  if (comp >= 0) { const c = C[comp];
+    $("panel").innerHTML = `<p class="state">${c.stage ? "Works from stage " + STAGES[c.stage] : "Works today"}</p><h2>${c.n}</h2><ol>${c.steps.map(s => `<li>${s}</li>`).join("")}</ol>`;
+  } else { const n = N[sel], st = status(sel), up = Object.entries(n.chg).filter(([s]) => s > stage);
+    $("panel").innerHTML = `<p class="state ${st}">${LABEL[st]}</p><h2>${n.t}</h2><p>${n.d}</p>` +
+      (n.chg[stage] ? `<p><strong>What changes now:</strong> ${n.chg[stage]}</p>` : "") +
+      (up.length ? `<p><strong>Coming:</strong></p><ul>${up.map(([s, x]) => `<li>Stage ${s}: ${x}</li>`).join("")}</ul>` : "") +
+      (n.code ? `<p><code>${n.code}</code></p>` : ""); }
+}
+const pick = k => { sel = k; comp = -1; draw(); document.querySelector(`[data-k=${k}]`).focus({preventScroll: true}); };
+$("company").innerHTML = `<option value="-1">Choose one</option>` + C.map((c, i) => `<option value="${i}">${c.n}</option>`).join("");
+$("company").onchange = e => { comp = +e.target.value; if (comp >= 0) stage = C[comp].stage; draw(); };
+$("stages").onclick = e => { const b = e.target.closest("button"); if (!b) return; stage = +b.dataset.s; comp = -1; draw(); $("stages").children[stage].focus(); };
+$("g").onclick = e => { const n = e.target.closest(".n"); if (n) pick(n.dataset.k); };
+$("g").onkeydown = e => { const n = e.target.closest(".n"); if (n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(n.dataset.k); } };
+draw();
+</script>
+</body>
+</html>

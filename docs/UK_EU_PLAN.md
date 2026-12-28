@@ -62,6 +62,19 @@ Consecuencia: no se automatizan webs de gestoras ni de proveedores de índices s
 - **Lector.** Unir las líneas cortadas en informes tipo ASML.
 - **Idioma.** El modelo y la búsqueda por palabras son solo para inglés. Fase 2: solo informes en inglés.
 
+### Empresas que presentan en los dos sitios
+
+Se decide por tipo de documento, según lo que la empresa presenta de verdad:
+
+- **Si presenta el informe anual en la SEC (20-F o 10-K), se usa la SEC.** Si no, el informe de UK o la UE. Solo se guarda un informe anual por ejercicio.
+- **Estar en la lista de la SEC no basta.** BAE Systems aparece (BAESY), pero no presenta informes allí.
+- **El ticker solo no identifica a la empresa.** `BA` es Boeing en EE. UU. y BAE Systems en Londres. HSBC es `HSBA` en Londres. El ticker se guarda con su bolsa, porque hoy la tabla no admite dos iguales.
+- **La SEC no da el LEI** (vacío en las empresas revisadas), así que la unión se hace por nombre y la confirma el usuario una vez.
+
+Prueba con AstraZeneca 2025: las 401 cifras IFRS que coinciden en concepto y periodo son idénticas en los dos informes. El de la SEC tiene 3.643 y el británico 530. El lector apartó 30 elementos del 20-F, por revisar.
+
+El esquema se ve en `docs/architecture.html`.
+
 ## 5. Fases
 
 1. **20-F y 6-K de la SEC.** Reutiliza lo que ya existe y cubre muchas de las grandes empresas europeas, incluida SAP.
