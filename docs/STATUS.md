@@ -7,8 +7,9 @@ LedgerLens collects official SEC filings into one source-traceable Postgres data
 - Watchlist (`watch add/list/remove`), discovery of new filings, download of originals with sha256, reading of HTML/inline XBRL filings and Form 4 into blocks, figures and insider trades, validation with quarantine, indexing into passages, hybrid search (meaning plus keywords).
 - Search: the meaning side is always an exact scan, never the HNSW index (it missed about 30% of the best results on real questions). About 45 ms on the current data.
 - MCP server (`python -m ledgerlens mcp`) with 6 read-only tools: `list_companies`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects as a separate SELECT-only role.
-- Six verify skills under `.claude/skills/` (discovery, download, processing, search, MCP, whole pipeline). Each runs in a throwaway database and checks the real behaviour.
-- Current data: Johnson & Johnson and SpaceX, 533 documents, 87,522 blocks, 47,332 figures, 1,598 insider-trade rows, 27,548 passages, filings up to 2026-12-24.
+- Local page to add and delete companies (`python -m ledgerlens web`, http://127.0.0.1:8082).
+- Seven verify skills under `.claude/skills/` (discovery, download, processing, search, MCP, web page, whole pipeline). Each runs in a throwaway database and checks the real behaviour.
+- Current data: Johnson & Johnson, SpaceX and Anthropic, 541 documents, 94,422 blocks, 47,332 figures, 1,616 insider-trade rows, 33,057 passages, filings up to 2026-12-24.
 - Search benchmark scripts and results from the index investigation: `data/bench-search/` (git-ignored).
 
 ## Decisions
@@ -19,6 +20,7 @@ LedgerLens collects official SEC filings into one source-traceable Postgres data
 - An LLM is used only for three things: choosing document links on company websites, classifying unclear tables, and reading numbers in sentences.
 - Hard ceiling of $20 a month for LLM use.
 - A number read by an LLM is stored only if it appears in the source block, and is marked `llm`.
+- The EX-13 of an annual report (10-K, 10-KT and their amendments) is always collected with it, both when a company is added and when a watched company files a new one. It is read together with its 10-K, which holds the dates and units of its figures.
 - When a value is restated, both the original and the restated value are kept.
 
 ## Next steps, in order
@@ -46,10 +48,7 @@ h. Independent final verification of the whole system.
 
 ## Starting again after a reboot
 
-```
-colima start
-docker start ledgerlens-db ledgerlens-viewer
-```
+Double-click `LedgerLens.command` (or run `./LedgerLens.command`): it starts Colima, the database, the viewer and the page to add companies, waits for the database, updates the data and opens the page. `--start-only` starts without updating, `--no-open` skips the browser. Logs: `data/logs/`. Fallback by hand: `colima start && docker start ledgerlens-db ledgerlens-viewer`.
 
 - The database listens on 127.0.0.1:5433. The read-only viewer is at http://127.0.0.1:8081.
 - If the containers do not exist, `make db-up` creates the database one; `make migrate` applies migrations (safe to repeat).
