@@ -1,7 +1,9 @@
 """What changed in the text between two filings: paragraphs and headings added, removed or
 reworded. Compares words only; it does not judge whether a change matters."""
 
+import heapq
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -10,10 +12,34 @@ SIMILAR = 0.5  # share of words in common, in order, from which two paragraphs a
 MIN_WORDS = 8  # shorter text must be equal: it could occur inside another paragraph by chance
 PAGE_LINES = 5  # a short line repeated this often, except for a rising number, is a page footer
 CONTEXT = 5  # unchanged words shown on each side of an edit
+BUDGET = 10  # seconds of the thread's own CPU time for one comparison, edits included
+MAX_WORDS = 3000  # longest text compared word by word (0.5 s at worst); the longest real: 1,220
+MAX_PAIRS = 100_000  # similar pairs kept, the best ones: 2,000 alike paragraphs make 4 million
 _PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "​": ""})
 _MONTHS = (
     "January|February|March|April|May|June|July|August|September|October|November|December"
 )
+
+
+class TooLong(Exception):
+    """The comparison needs more time than the budget, or a text that is too long to compare."""
+
+
+class Budget:
+    """The CPU time left for one comparison. The thread's own time, so that waiting is free and
+    a call that is given up on stops by itself."""
+
+    def __init__(self, seconds: float = BUDGET):
+        self.end = time.thread_time() + seconds
+
+    def check(self) -> None:
+        if time.thread_time() > self.end:
+            raise TooLong
+
+
+def plain(text: str) -> str:
+    """The text with plain quotes and dashes."""
+    return text.translate(_PLAIN)
 
 
 @dataclass
@@ -28,8 +54,9 @@ class Unit:
     key: list[str] = field(init=False)  # the words with plain quotes and dashes, to compare
 
     def __post_init__(self) -> None:
-        self.key = [w.translate(_PLAIN) for w in self.words]
+        self.key = [plain(w) for w in self.words]
         self.text = " ".join(self.key)
+        self.squashed = _squash(self.text)
 
 
 @dataclass
@@ -47,10 +74,11 @@ class Change:
     new: Unit | None
     old: Unit | None
     similarity: float | None = None
+    partly: bool = False  # added or removed, but a whole sentence of it stands in the other report
 
-    def edits(self) -> list[tuple[str, str]]:
+    def edits(self, budget: Budget) -> list[tuple[str, str]]:
         """The changed words, before and after, with some unchanged words around them."""
-        matcher = SequenceMatcher(None, self.old.key, self.new.key, autojunk=False)
+        matcher = _matcher(self.old.key, self.new.key, budget)
         return [
             (
                 " ".join(self.old.words[group[0][1] : group[-1][2]]),
@@ -106,31 +134,46 @@ def _page_lines(paragraphs: list[tuple[int, str]]) -> set[int]:
     }
 
 
-def compare(old: Text, new: Text) -> tuple[list[Change], list[Unit]]:
+def compare(
+    old: Text, new: Text, budget: Budget | None = None
+) -> tuple[list[Change], list[Unit]]:
     """The changes from old to new, and the units of new that did not change. Text that only
-    moved, or whose paragraph was split or joined, is not a change."""
-    added, cut_new, same = _not_in(new, old)
-    removed, cut_old, _ = _not_in(old, new)
+    moved, or whose paragraph was split or joined, is not a change. Raises TooLong when the
+    budget runs out or a text is too long to compare."""
+    budget = budget or Budget()
+    run_old, run_new = _running(old), _running(new)
+    added, cut_new, same = _not_in(new, old, run_old, budget)
+    removed, cut_old, _ = _not_in(old, new, run_new, budget)
     # Unchanged text that is only a part of a changed paragraph on the other side.
-    parts_new = {id(o): [n for n in cut_new if _inside(n, o)] for o in removed}
-    parts_old = {id(n): [o for o in cut_old if _inside(o, n)] for n in added}
+    parts_new = _parts(removed, cut_new, budget)
+    parts_old = _parts(added, cut_old, budget)
 
     changes, used = [], set()
     for _, _, n, o in sorted(
-        _pairs(added, removed, parts_old, parts_new), key=lambda p: (-p[0], p[1])
+        _pairs(added, removed, parts_old, parts_new, budget), key=lambda p: (-p[0], p[1])
     ):
         if id(n) in used or id(o) in used:
             continue
         used |= {id(n), id(o)}
-        changes.append(_reworded(_join([n, *parts_new[id(o)]]), _join([o, *parts_old[id(n)]])))
+        changes.append(
+            _reworded(_join([n, *parts_new[id(o)]]), _join([o, *parts_old[id(n)]]), budget)
+        )
     for n in added:
         if id(n) not in used:
             parts = parts_old[id(n)]
-            changes.append(_reworded(n, _join(parts)) if parts else Change("added", n, None))
+            changes.append(
+                _reworded(n, _join(parts), budget) if parts else Change("added", n, None)
+            )
     for o in removed:
         if id(o) not in used:
             parts = parts_new[id(o)]
-            changes.append(_reworded(_join(parts), o) if parts else Change("removed", None, o))
+            changes.append(
+                _reworded(_join(parts), o, budget) if parts else Change("removed", None, o)
+            )
+    for c in changes:
+        if c.change in ("added", "removed"):
+            budget.check()
+            c.partly = _has_sentence(c.new or c.old, run_old if c.new else run_new)
 
     # The same words, only cut or joined in another way.
     equal = [c for c in changes if c.old and c.new and _squash(c.old.text) == _squash(c.new.text)]
@@ -149,16 +192,23 @@ def compare(old: Text, new: Text) -> tuple[list[Change], list[Unit]]:
     return changes, unchanged
 
 
-def _not_in(text: Text, other: Text) -> tuple[list[Unit], list[Unit], list[Unit]]:
+def _running(text: Text) -> str:
+    """All the text of a document, paragraphs and tables, without spaces."""
+    return "\n".join(map(_squash, [" ".join(u.text for u in text.units), *text.tables]))
+
+
+def _not_in(
+    text: Text, other: Text, running: str, budget: Budget
+) -> tuple[list[Unit], list[Unit], list[Unit]]:
     """Split the units into: those the other document does not have, those it has with other
     paragraph limits, spaces or in a table, and those it has as they are."""
     whole = {u.text for u in other.units}
-    running = "\n".join(map(_squash, [" ".join(u.text for u in other.units), *other.tables]))
     missing, cut, same = [], [], []
     for u in text.units:
+        budget.check()
         if u.text in whole:
             same.append(u)
-        elif len(u.key) >= MIN_WORDS and _squash(u.text) in running:
+        elif len(u.key) >= MIN_WORDS and u.squashed in running:
             cut.append(u)
         else:
             missing.append(u)
@@ -167,11 +217,27 @@ def _not_in(text: Text, other: Text) -> tuple[list[Unit], list[Unit], list[Unit]
 
 def _squash(text: str) -> str:
     """The text without spaces and cell borders, which vary with the layout."""
-    return re.sub(r"[\s|]+", "", text.translate(_PLAIN))
+    return re.sub(r"[\s|]+", "", plain(text))
+
+
+def _parts(units: list[Unit], cut: list[Unit], budget: Budget) -> dict[int, list[Unit]]:
+    """For each unit, the cut units of the other document that stand inside it."""
+    found = {}
+    for u in units:
+        budget.check()
+        found[id(u)] = [c for c in cut if _inside(c, u)]
+    return found
 
 
 def _inside(part: Unit, unit: Unit) -> bool:
-    return f" {part.text} " in f" {unit.text} "
+    # Without spaces: an ending that only gained or lost characters is a rewording too.
+    return part.squashed in unit.squashed
+
+
+def _has_sentence(unit: Unit, running: str) -> bool:
+    """A whole sentence of MIN_WORDS words or more of the unit stands in the running text."""
+    sentences = re.split(r"(?<=[.!?]) ", unit.text)
+    return any(len(s.split()) >= MIN_WORDS and _squash(s) in running for s in sentences)
 
 
 def _without(unit: Unit, parts: list[Unit]) -> list[str]:
@@ -181,24 +247,30 @@ def _without(unit: Unit, parts: list[Unit]) -> list[str]:
     return text.split()
 
 
-def _pairs(added, removed, parts_old, parts_new):
-    """(similarity, distance, new, old) of the paragraphs similar enough to be the same one."""
+def _pairs(added, removed, parts_old, parts_new, budget):
+    """(similarity, distance, new, old) of the paragraphs similar enough to be the same one: the
+    best MAX_PAIRS of them, the most similar first."""
     olds = [(o, words, Counter(words)) for o in removed
             for words in [_without(o, parts_new[id(o)])]]  # fmt: skip
-    for n in added:
-        words = _without(n, parts_old[id(n)])
-        count = Counter(words)
-        for o, old_words, old_count in olds:
-            total = len(words) + len(old_words)
-            smaller = min(len(words), len(old_words))
-            # The words in common, in any order, are at least those in common in order.
-            if not smaller or 2 * smaller < SIMILAR * total:
-                continue
-            if 2 * (count & old_count).total() < SIMILAR * total:
-                continue
-            ratio = SequenceMatcher(None, old_words, words, autojunk=False).ratio()
-            if ratio >= SIMILAR:
-                yield ratio, abs(n.order - o.order), n, o
+
+    def similar():
+        for n in added:
+            words = _without(n, parts_old[id(n)])
+            count = Counter(words)
+            for o, old_words, old_count in olds:
+                budget.check()
+                total = len(words) + len(old_words)
+                smaller = min(len(words), len(old_words))
+                # The words in common, in any order, are at least those in common in order.
+                if not smaller or 2 * smaller < SIMILAR * total:
+                    continue
+                if 2 * (count & old_count).total() < SIMILAR * total:
+                    continue
+                ratio = _matcher(old_words, words, budget).ratio()
+                if ratio >= SIMILAR:
+                    yield ratio, abs(n.order - o.order), n, o
+
+    return heapq.nsmallest(MAX_PAIRS, similar(), key=lambda p: (-p[0], p[1]))
 
 
 def _join(units: list[Unit]) -> Unit:
@@ -210,8 +282,17 @@ def _join(units: list[Unit]) -> Unit:
     return Unit(ids, first.kind, first.section, [w for u in units for w in u.words], first.order)
 
 
-def _reworded(new: Unit, old: Unit) -> Change:
-    ratio = SequenceMatcher(None, old.key, new.key, autojunk=False).ratio()
+def _matcher(old: list[str], new: list[str], budget: Budget) -> SequenceMatcher:
+    """SequenceMatcher cannot be interrupted, and the time it takes grows with the square of the
+    words: refuse the long texts before it starts."""
+    budget.check()
+    if max(len(old), len(new)) > MAX_WORDS:
+        raise TooLong
+    return SequenceMatcher(None, old, new, autojunk=False)
+
+
+def _reworded(new: Unit, old: Unit, budget: Budget) -> Change:
+    ratio = _matcher(old.key, new.key, budget).ratio()
     kind = "numbers_only" if _mask(new.text) == _mask(old.text) else "reworded"
     return Change(kind, new, old, ratio)
 

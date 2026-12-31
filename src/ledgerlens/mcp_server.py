@@ -21,7 +21,7 @@ from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from psycopg.rows import dict_row
 from pydantic import Field
 
-from ledgerlens.compare import compare, read
+from ledgerlens.compare import Budget, TooLong, compare, plain, read
 from ledgerlens.config import settings
 from ledgerlens.embedding import get_embedder
 from ledgerlens.reader.html import resolve_anchor
@@ -41,6 +41,14 @@ MAX_VERSIONS = 10  # restated values listed for one figure
 EDIT_CHARS = 400
 MAX_EDITS = 8  # changed places shown for one reworded paragraph
 MAX_SECTIONS = 60
+MAX_IDS = 20  # block ids listed for one change
+MAX_ITEM_CHARS = 12_000  # a change with its edits; edits are dropped to fit
+QUOTED_CHARS = 200  # titles, section names and company names in compare_filings and list_filings
+TOO_LONG = (
+    "These two reports are too long or too different to compare in the time allowed. Use "
+    "search_documents to look for a topic in them, or compare another pair of reports with "
+    "previous_document_id."
+)
 # Reports that repeat, and the types that count as the previous one.
 REPEATED = {"10-K": ["10-K", "10-KT"], "10-KT": ["10-K", "10-KT"], "10-Q": ["10-Q"],
             "DEF 14A": ["DEF 14A"]}  # fmt: skip
@@ -140,6 +148,7 @@ _search_lock = threading.Lock()
 def _db():
     conn = connect_reader()
     try:
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ  # one snapshot per call
         yield conn
     finally:
         conn.rollback()
@@ -207,6 +216,11 @@ def _cut(text: str | None, limit: int) -> tuple[str | None, bool]:
     if text is None or len(text) <= limit:
         return text, False
     return text[:limit].rstrip() + " ...", True
+
+
+def _quoted(text: str | None) -> str | None:
+    """A title, section name or company name from a filing, cut to a sane length."""
+    return _cut(text, QUOTED_CHARS)[0]
 
 
 def _check_text(name: str, value: str | None, *, max_len: int = 200) -> str | None:
@@ -501,7 +515,7 @@ def list_filings(
         filings.append(
             {
                 "company": ticker,
-                "quoted_company_name": name,
+                "quoted_company_name": _quoted(name),
                 "form": docs[0][1],
                 "published_at": published,
                 "period_end": docs[0][3],
@@ -510,7 +524,7 @@ def list_filings(
                     {
                         "document_id": i,
                         "doc_type": doc_type,
-                        "quoted_title": title,
+                        "quoted_title": _quoted(title),
                         "url": url,
                         "text_available": status == "parsed",
                     }
@@ -549,8 +563,9 @@ def compare_filings(
     section: Annotated[
         str | None,
         Field(
-            description="Only sections whose name has all these words, e.g. 'risk factors'. "
-            "Default: the whole report."
+            description="Only sections whose name has all these words, e.g. 'risk factors'. A word "
+            "may be part of a longer one ('manage' finds 'Management'); the style of quotes and "
+            "dashes does not matter. Default: the whole report."
         ),
     ] = None,
     change: Annotated[
@@ -576,18 +591,22 @@ def compare_filings(
     """What changed in the text between a report and the previous one of the same type, with the
     blocks that prove it. added: a paragraph or heading the previous report does not have;
     removed: one that is gone; reworded: `quoted_edits` give the words before and after;
-    numbers_only: only numbers or months differ. Text that only moved is not a change. Name a
-    section to see its changes; without one, `changes_by_section` shows where they are."""
+    numbers_only: only numbers or months differ. partly_in_previous_report / partly_in_report:
+    a whole sentence of an added or removed paragraph also stands in the other report. Name a
+    section to see its changes; without one, `changes_by_section` shows where they are.
+    NOT reported: text that only moved; a copy removed or added while the same text still
+    stands elsewhere in the report; short lines repeated with a rising number (taken as page
+    footers); tables."""
     limit = _check_limit(limit, 100)
     offset = _check_id("offset", offset) or 0
     document_id = _check_id("document_id", document_id)
     previous_document_id = _check_id("previous_document_id", previous_document_id)
-    words = (_check_text("section", section) or "").lower().split()
+    words = plain((_check_text("section", section) or "").lower()).split()
     with _db() as conn:
         entity_id, ticker = _company(conn, company, required=True)
         cur = conn.cursor(row_factory=dict_row)
         latest = _report(cur, entity_id, ticker, document_id, REPEATED.get(doc_type), None)
-        kinds = REPEATED.get(latest["doc_type"])
+        kinds = REPEATED.get(_type(latest["doc_type"]))
         if kinds is None and previous_document_id is None:
             raise ToolError(
                 f"A {latest['doc_type']} has no previous report to compare with. Give "
@@ -614,23 +633,28 @@ def compare_filings(
         raise ToolError("One of these documents has no paragraphs to compare.")
 
     def wanted(unit) -> bool:
-        name = (unit.section or "").lower()
+        name = plain((unit.section or "").lower())
         return all(w in name for w in words)
 
     if not any(map(wanted, old.units + new.units)):
-        return {
+        names = list(dict.fromkeys(_top_section(u) for u in new.units))
+        payload = {
             "notice": NOTICE,
             "company": ticker,
             "report": _report_info(latest),
             "count": 0,
             "changes": [],
             "note": "No section has all these words in its name. Use words from the list.",
-            "sections": [
-                {"quoted_section": s} for s in dict.fromkeys(_top_section(u) for u in new.units)
-            ][:MAX_SECTIONS],
+            "sections": [{"quoted_section": s} for s in names[:MAX_SECTIONS]],
         }
-    changes, unchanged = compare(old, new)
-    changes = [c for c in changes if wanted(c.new or c.old)]
+        return _fit_sections(payload, "sections", len(names))
+    budget = Budget()
+    try:
+        changes, unchanged = compare(old, new, budget)
+    except TooLong:
+        raise ToolError(TOO_LONG) from None
+    # A change is in a section when either of its sides is.
+    changes = [c for c in changes if any(wanted(u) for u in (c.new, c.old) if u)]
     counts = dict.fromkeys(("added", "removed", "reworded", "numbers_only"), 0)
     sections: dict[str, dict] = {}
     for c in changes:
@@ -640,6 +664,10 @@ def compare_filings(
         sections[name][c.change] += 1
     listed = [c for c in changes if change in (None, c.change)]
     page = listed[offset : offset + limit]
+    try:
+        shown = [_change(c, budget) for c in page]
+    except TooLong:
+        raise ToolError(TOO_LONG) from None
     payload = {
         "notice": NOTICE,
         "company": ticker,
@@ -651,11 +679,14 @@ def compare_filings(
         )[:MAX_SECTIONS],
         "offset": offset,
         "count": len(page),
-        "changes": [_change(c) for c in page],
+        "changes": shown,
         "note": "Cite report for block_ids and previous_report for previous_block_ids; "
-        "open_source gives the full text of a block. Only paragraphs and headings are compared: "
-        "changes in tables are not shown (use get_figures for numbers). A change in wording is "
-        "not proof of a change in the business.",
+        "open_source gives the full text of a block. Only paragraphs and headings are compared. "
+        "NOT reported: text that only moved; a copy removed or added while the same text still "
+        "stands elsewhere in the report; short lines repeated with a rising number (taken as "
+        "page footers); tables (use get_figures for numbers). partly_in_previous_report and "
+        "partly_in_report: a whole sentence of the paragraph also stands in the other report. "
+        "A change in wording is not proof of a change in the business.",
     }
     if waiting:
         payload["not_compared_yet"] = [
@@ -663,9 +694,8 @@ def compare_filings(
              "published_at": d["published_at"].date()} for d in waiting
         ]  # fmt: skip
         payload["warning"] = "Newer reports of this type are known but their text is not stored."
-    if len(sections) > MAX_SECTIONS:
-        payload["sections_omitted"] = len(sections) - MAX_SECTIONS
     narrow = "Name a section or a change kind, or continue with offset = next_offset."
+    payload = _fit_sections(payload, "changes_by_section", len(sections), shown[:1])
     payload = _fit(payload, "changes", narrow)
     if offset + payload["count"] < len(listed):
         payload |= {
@@ -691,6 +721,11 @@ def _report(cur, entity_id, ticker, document_id, kinds, before: dict | None) -> 
             raise ToolError(f"The text of the document in {name} is not stored yet.")
         if before and row["published_at"] >= before["published_at"]:
             raise ToolError("previous_document_id must be published before the other document.")
+        if before and kinds and _type(row["doc_type"]) not in kinds:
+            raise ToolError(
+                f"previous_document_id is a {row['doc_type']}: a {before['doc_type']} is "
+                f"compared only with a {' or '.join(kinds)}."
+            )
         return row
     row = cur.execute(
         columns + "WHERE entity_id = %(e)s AND doc_type = ANY(%(t)s) AND status = 'parsed' "
@@ -700,8 +735,19 @@ def _report(cur, entity_id, ticker, document_id, kinds, before: dict | None) -> 
     ).fetchone()
     if row is None:
         which = ("earlier " if before else "") + " or ".join(kinds)
-        raise ToolError(f"{ticker} has no {which} here. See list_filings.")
+        unstored = cur.execute(
+            "SELECT count(*) AS n FROM documents WHERE entity_id = %(e)s AND doc_type = ANY(%(t)s) "
+            "AND status <> 'parsed' AND (%(b)s::timestamptz IS NULL OR published_at < %(b)s)",
+            {"e": entity_id, "t": kinds, "b": before["published_at"] if before else None},
+        ).fetchone()["n"]
+        known = f" {unstored} known, but their text is not stored yet." if unstored else ""
+        raise ToolError(f"{ticker} has no {which} with stored text.{known} See list_filings.")
     return row
+
+
+def _type(doc_type: str) -> str:
+    """An amendment counts as its type."""
+    return doc_type.removesuffix("/A")
 
 
 def _report_info(row: dict) -> dict:
@@ -710,35 +756,58 @@ def _report_info(row: dict) -> dict:
         "doc_type": row["doc_type"],
         "published_at": row["published_at"].date(),
         "period_end": row["period_end"],
-        "quoted_title": row["title"],
+        "quoted_title": _quoted(row["title"]),
         "url": row["url"],
     }
 
 
 def _top_section(unit) -> str:
-    return " > ".join((unit.section or "(no section)").split(" > ")[:2])
+    return _quoted(" > ".join((unit.section or "(no section)").split(" > ")[:2]))
 
 
-def _change(c) -> dict:
+def _fit_sections(payload: dict, key: str, total: int, first: list | None = None) -> dict:
+    """Drop sections from the end of payload[key] until the answer, with its first change, fits
+    MAX_RESPONSE_CHARS, and say how many of the `total` sections are not listed."""
+    items = payload[key]
+    while items and len(_dump({**payload, "changes": first or payload["changes"]})) > (
+        MAX_RESPONSE_CHARS - 400
+    ):
+        items.pop()
+    if total > len(items):
+        payload["sections_omitted"] = total - len(items)
+    return payload
+
+
+def _change(c, budget: Budget) -> dict:
     item: dict[str, Any] = {"change": c.change}
     if c.new:
         text, cut = _cut(" ".join(c.new.words), SEARCH_TEXT_CHARS if c.old is None else 200)
-        item |= {"quoted_section": c.new.section, "block_ids": c.new.ids, "quoted_text": text,
-                 "quoted_text_cut": cut or None}  # fmt: skip
+        item |= {"quoted_section": _quoted(c.new.section), "block_ids": c.new.ids[:MAX_IDS],
+                 "quoted_text": text, "quoted_text_cut": cut or None}  # fmt: skip
+        if len(c.new.ids) > MAX_IDS:
+            item["block_ids_omitted"] = len(c.new.ids) - MAX_IDS
     if c.old:
-        item |= {"quoted_previous_section": c.old.section, "previous_block_ids": c.old.ids}
+        item |= {"quoted_previous_section": _quoted(c.old.section),
+                 "previous_block_ids": c.old.ids[:MAX_IDS]}  # fmt: skip
+        if len(c.old.ids) > MAX_IDS:
+            item["previous_block_ids_omitted"] = len(c.old.ids) - MAX_IDS
     if c.new is None:
         text, cut = _cut(" ".join(c.old.words), SEARCH_TEXT_CHARS)
         item |= {"quoted_previous_text": text, "quoted_text_cut": cut or None}
     elif c.old:
-        edits = c.edits()
+        edits = c.edits(budget)
         item["similarity"] = round(c.similarity, 2)
-        item["quoted_edits"] = [
+        shown = [
             {"quoted_before": _cut(a, EDIT_CHARS)[0], "quoted_after": _cut(b, EDIT_CHARS)[0]}
             for a, b in edits[:MAX_EDITS]
         ]
-        if len(edits) > MAX_EDITS:
-            item["edits_omitted"] = len(edits) - MAX_EDITS
+        while shown and len(_dump(item | {"quoted_edits": shown})) > MAX_ITEM_CHARS:
+            shown.pop()
+        item["quoted_edits"] = shown
+        if len(edits) > len(shown):
+            item["edits_omitted"] = len(edits) - len(shown)
+    if c.partly:
+        item["partly_in_previous_report" if c.new else "partly_in_report"] = True
     return item
 
 
