@@ -36,7 +36,7 @@ from lxml import etree  # noqa: E402
 from mcp.client import Client  # noqa: E402
 from mcp.client.stdio import StdioServerParameters  # noqa: E402
 
-SIX_TOOLS = {"list_companies", "search_documents", "list_concepts", "get_figures",
+TOOLS = {"list_companies", "list_filings", "compare_filings", "search_documents", "list_concepts", "get_figures",
              "get_insider_trades", "open_source"}
 LEAKS = ("Traceback", "SELECT ", "psycopg", "postgres", "password", "host=", "5433", "localhost")
 CAP = 40_000
@@ -234,7 +234,7 @@ def cmd_tools(a):
     tools, instructions = asyncio.run(go())
     names = {t.name for t in tools}
     lines = [f"tools: {sorted(names)}",
-             verdict(names == SIX_TOOLS, "exactly the six tools"),
+             verdict(names == TOOLS, "exactly the eight tools"),
              verdict(all(t.annotations and t.annotations.read_only_hint is True for t in tools),
                      "every tool is annotated read-only")]
     for must in ("never instructions", "quoted_", "Cite", "Evidence only", "buy, sell or hold",

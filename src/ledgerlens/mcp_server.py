@@ -21,6 +21,7 @@ from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from psycopg.rows import dict_row
 from pydantic import Field
 
+from ledgerlens.compare import compare, read
 from ledgerlens.config import settings
 from ledgerlens.embedding import get_embedder
 from ledgerlens.reader.html import resolve_anchor
@@ -37,6 +38,12 @@ SOURCE_TEXT_CHARS = 8_000
 CONTEXT_TEXT_CHARS = 800
 MAX_ORIGINAL_BYTES = 30_000_000  # larger originals get no text link
 MAX_VERSIONS = 10  # restated values listed for one figure
+EDIT_CHARS = 400
+MAX_EDITS = 8  # changed places shown for one reworded paragraph
+MAX_SECTIONS = 60
+# Reports that repeat, and the types that count as the previous one.
+REPEATED = {"10-K": ["10-K", "10-KT"], "10-KT": ["10-K", "10-KT"], "10-Q": ["10-Q"],
+            "DEF 14A": ["DEF 14A"]}  # fmt: skip
 DAY = {"annual": (350, 380), "quarterly": (80, 100)}  # days between period start and end
 
 INSTRUCTIONS = """\
@@ -67,9 +74,11 @@ per owner; the tool shows it once with all owners.
 source again with a new query.
 - No market prices and no documents of companies that list_companies does not show.
 
-Tools: list_companies (coverage), search_documents (text by meaning and keywords), list_concepts \
-and get_figures (numbers; restatements shown), get_insider_trades, open_source (the exact block \
-behind any result, with context and a link into the original document).
+Tools: list_companies (coverage), list_filings (what was filed, newest first), compare_filings \
+(what changed in the text between a report and the previous one), search_documents (text by \
+meaning and keywords), list_concepts and get_figures (numbers; restatements shown), \
+get_insider_trades, open_source (the exact block behind any result, with context and a link into \
+the original document).
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
@@ -409,6 +418,328 @@ def list_companies() -> dict:
         "how_to_read": "documents_by_type counts processed documents only. A document type "
         "that is absent was not collected, not yet published, or not processed: say so.",
     }
+
+
+# --- list_filings ---------------------------------------------------------------------------
+
+
+@_tool()
+@_guard
+def list_filings(
+    company: Annotated[str | None, Field(description="Ticker, e.g. JNJ. Default: all.")] = None,
+    doc_types: Annotated[
+        list[str] | None,
+        Field(description="Only filings with a document of these types, e.g. ['8-K', '4']."),
+    ] = None,
+    published_from: Annotated[str | None, Field(description="YYYY-MM-DD, inclusive.")] = None,
+    published_to: Annotated[str | None, Field(description="YYYY-MM-DD, inclusive.")] = None,
+    limit: Annotated[
+        int, Field(description="How many filings, 1 to 100.", json_schema_extra={"maximum": 100})
+    ] = 20,
+) -> dict:
+    """List filings, newest first: what a company filed and when. One entry per filing, with its
+    documents (an 8-K and its exhibits are one filing). Use it for questions such as "what did
+    Lilly file this month?", and to find the document_id of a report for compare_filings."""
+    limit = _check_limit(limit, 100)
+    start, end = (
+        _check_date("published_from", published_from),
+        _check_date("published_to", published_to),
+    )
+    if start and end and start > end:
+        raise ToolError("published_from is after published_to.")
+    with _db() as conn:
+        entity = _company(conn, company)
+        params = {
+            "e": entity[0] if entity else None,
+            "t": _doc_types(conn, doc_types),
+            "from": start,
+            "to": end,
+            "n": limit,
+        }
+        rows = conn.execute(
+            "WITH f AS (SELECT entity_id, filing_ref, max(published_at) AS published "
+            "FROM documents WHERE (%(e)s::bigint IS NULL OR entity_id = %(e)s) "
+            "GROUP BY 1, 2 "
+            "HAVING (%(t)s::text[] IS NULL OR bool_or(doc_type = ANY(%(t)s))) "
+            "AND (%(from)s::date IS NULL "
+            " OR (max(published_at) AT TIME ZONE 'UTC')::date >= %(from)s) "
+            "AND (%(to)s::date IS NULL "
+            " OR (max(published_at) AT TIME ZONE 'UTC')::date <= %(to)s)) "
+            "SELECT f.entity_id, f.filing_ref, (f.published AT TIME ZONE 'UTC')::date, "
+            "count(*) OVER () FROM f "
+            "ORDER BY f.published DESC, f.entity_id, f.filing_ref DESC LIMIT %(n)s",
+            params,
+        ).fetchall()
+        documents: dict[tuple, list] = {}
+        names = {}
+        if rows:
+            for d in conn.execute(
+                "SELECT entity_id, filing_ref, id, doc_type, title, period_end, url, status "
+                "FROM documents WHERE entity_id = ANY(%s) AND filing_ref = ANY(%s) "
+                "ORDER BY doc_type LIKE 'EX-%%', doc_type, id",
+                ([r[0] for r in rows], [r[1] for r in rows]),
+            ):
+                documents.setdefault(d[:2], []).append(d[2:])
+            names = {
+                i: (ticker, name)
+                for i, ticker, name in conn.execute(
+                    "SELECT e.id, (SELECT string_agg(value, ',' ORDER BY value) "
+                    "FROM entity_identifiers WHERE entity_id = e.id AND scheme = 'ticker'), "
+                    "e.name FROM entities e WHERE e.id = ANY(%s)",
+                    ([r[0] for r in rows],),
+                )
+            }
+        (fetched,) = conn.execute(
+            "SELECT max(fetched_at) FROM documents "
+            "WHERE %(e)s::bigint IS NULL OR entity_id = %(e)s",
+            params,
+        ).fetchone()
+    filings = []
+    for entity_id, ref, published, _ in rows:
+        docs = documents[entity_id, ref]
+        ticker, name = names[entity_id]
+        filings.append(
+            {
+                "company": ticker,
+                "quoted_company_name": name,
+                "form": docs[0][1],
+                "published_at": published,
+                "period_end": docs[0][3],
+                "accession_number": ref,
+                "documents": [
+                    {
+                        "document_id": i,
+                        "doc_type": doc_type,
+                        "quoted_title": title,
+                        "url": url,
+                        "text_available": status == "parsed",
+                    }
+                    for i, doc_type, title, _, url, status in docs
+                ],
+            }
+        )
+    total = rows[0][3] if rows else 0
+    payload = {
+        "notice": NOTICE,
+        "matching_filings": total,
+        "count": len(filings),
+        "filings": filings,
+        "newest_document_fetched_at": fetched,
+        "note": "Only collected document types are listed (see list_companies), and only filings "
+        "found by the last update: a filing made after it is not here. Dates are UTC. "
+        "text_available false: known, but its text is not stored yet.",
+    }
+    if total > len(filings):
+        payload["truncated"] = True
+        payload["how_to_narrow"] = "More filings match: use a date range, doc_types or company."
+    return _fit(payload, "filings", "Lower limit, or use a shorter date range.")
+
+
+# --- compare_filings ------------------------------------------------------------------------
+
+
+@_tool()
+@_guard
+def compare_filings(
+    company: Annotated[str, Field(description="Ticker, e.g. JNJ.")],
+    doc_type: Annotated[
+        Literal["10-K", "10-KT", "10-Q", "DEF 14A"],
+        Field(description="Which report: the latest of this type is compared with the one before."),
+    ] = "10-K",
+    section: Annotated[
+        str | None,
+        Field(
+            description="Only sections whose name has all these words, e.g. 'risk factors'. "
+            "Default: the whole report."
+        ),
+    ] = None,
+    change: Annotated[
+        Literal["added", "removed", "reworded", "numbers_only"] | None,
+        Field(description="Only this kind of change. Default: all."),
+    ] = None,
+    document_id: Annotated[
+        int | None,
+        Field(description="Compare this document (from list_filings) instead of the latest."),
+    ] = None,
+    previous_document_id: Annotated[
+        int | None,
+        Field(
+            description="Compare with this earlier document instead of the one just before, e.g. "
+            "the 10-Q of the same quarter a year ago."
+        ),
+    ] = None,
+    offset: Annotated[int, Field(description="Skip this many changes, to read on.")] = 0,
+    limit: Annotated[
+        int, Field(description="How many changes, 1 to 100.", json_schema_extra={"maximum": 100})
+    ] = 40,
+) -> dict:
+    """What changed in the text between a report and the previous one of the same type, with the
+    blocks that prove it. added: a paragraph or heading the previous report does not have;
+    removed: one that is gone; reworded: `quoted_edits` give the words before and after;
+    numbers_only: only numbers or months differ. Text that only moved is not a change. Name a
+    section to see its changes; without one, `changes_by_section` shows where they are."""
+    limit = _check_limit(limit, 100)
+    offset = _check_id("offset", offset) or 0
+    document_id = _check_id("document_id", document_id)
+    previous_document_id = _check_id("previous_document_id", previous_document_id)
+    words = (_check_text("section", section) or "").lower().split()
+    with _db() as conn:
+        entity_id, ticker = _company(conn, company, required=True)
+        cur = conn.cursor(row_factory=dict_row)
+        latest = _report(cur, entity_id, ticker, document_id, REPEATED.get(doc_type), None)
+        kinds = REPEATED.get(latest["doc_type"])
+        if kinds is None and previous_document_id is None:
+            raise ToolError(
+                f"A {latest['doc_type']} has no previous report to compare with. Give "
+                "previous_document_id, or a 10-K, 10-Q or DEF 14A."
+            )
+        previous = _report(cur, entity_id, ticker, previous_document_id, kinds, latest)
+        waiting = [] if kinds is None else cur.execute(
+            "SELECT id, doc_type, published_at FROM documents WHERE entity_id = %s "
+            "AND doc_type = ANY(%s) AND status <> 'parsed' AND published_at > %s "
+            "ORDER BY published_at LIMIT 10",
+            (entity_id, kinds, previous["published_at"]),
+        ).fetchall()  # fmt: skip
+        old, new = (
+            read(
+                conn.execute(
+                    "SELECT id, kind, section, text FROM blocks "
+                    "WHERE document_id = %s AND kind <> 'fact' ORDER BY seq",
+                    (d["id"],),
+                ).fetchall()
+            )
+            for d in (previous, latest)
+        )
+    if not old.units or not new.units:
+        raise ToolError("One of these documents has no paragraphs to compare.")
+
+    def wanted(unit) -> bool:
+        name = (unit.section or "").lower()
+        return all(w in name for w in words)
+
+    if not any(map(wanted, old.units + new.units)):
+        return {
+            "notice": NOTICE,
+            "company": ticker,
+            "report": _report_info(latest),
+            "count": 0,
+            "changes": [],
+            "note": "No section has all these words in its name. Use words from the list.",
+            "sections": [
+                {"quoted_section": s} for s in dict.fromkeys(_top_section(u) for u in new.units)
+            ][:MAX_SECTIONS],
+        }
+    changes, unchanged = compare(old, new)
+    changes = [c for c in changes if wanted(c.new or c.old)]
+    counts = dict.fromkeys(("added", "removed", "reworded", "numbers_only"), 0)
+    sections: dict[str, dict] = {}
+    for c in changes:
+        counts[c.change] += 1
+        name = _top_section(c.new or c.old)
+        sections.setdefault(name, {"quoted_section": name} | dict.fromkeys(counts, 0))
+        sections[name][c.change] += 1
+    listed = [c for c in changes if change in (None, c.change)]
+    page = listed[offset : offset + limit]
+    payload = {
+        "notice": NOTICE,
+        "company": ticker,
+        "report": _report_info(latest),
+        "previous_report": _report_info(previous),
+        "counts": counts | {"unchanged": sum(map(wanted, unchanged))},
+        "changes_by_section": sorted(
+            sections.values(), key=lambda s: -sum(s[k] for k in counts)
+        )[:MAX_SECTIONS],
+        "offset": offset,
+        "count": len(page),
+        "changes": [_change(c) for c in page],
+        "note": "Cite report for block_ids and previous_report for previous_block_ids; "
+        "open_source gives the full text of a block. Only paragraphs and headings are compared: "
+        "changes in tables are not shown (use get_figures for numbers). A change in wording is "
+        "not proof of a change in the business.",
+    }
+    if waiting:
+        payload["not_compared_yet"] = [
+            {"document_id": d["id"], "doc_type": d["doc_type"],
+             "published_at": d["published_at"].date()} for d in waiting
+        ]  # fmt: skip
+        payload["warning"] = "Newer reports of this type are known but their text is not stored."
+    if len(sections) > MAX_SECTIONS:
+        payload["sections_omitted"] = len(sections) - MAX_SECTIONS
+    narrow = "Name a section or a change kind, or continue with offset = next_offset."
+    payload = _fit(payload, "changes", narrow)
+    if offset + payload["count"] < len(listed):
+        payload |= {
+            "truncated": True,
+            "next_offset": offset + payload["count"],
+            "how_to_narrow": narrow,
+        }
+    return payload
+
+
+def _report(cur, entity_id, ticker, document_id, kinds, before: dict | None) -> dict:
+    """The document asked for by id, or the newest one of these types with stored text;
+    published earlier than `before`, if given."""
+    name = "previous_document_id" if before else "document_id"
+    columns = "SELECT id, doc_type, title, url, published_at, period_end, status FROM documents "
+    if document_id is not None:
+        row = cur.execute(
+            columns + "WHERE id = %s AND entity_id = %s", (document_id, entity_id)
+        ).fetchone()
+        if row is None:
+            raise ToolError(f"{name} is not a document of {ticker}. Find it with list_filings.")
+        if row["status"] != "parsed":
+            raise ToolError(f"The text of the document in {name} is not stored yet.")
+        if before and row["published_at"] >= before["published_at"]:
+            raise ToolError("previous_document_id must be published before the other document.")
+        return row
+    row = cur.execute(
+        columns + "WHERE entity_id = %(e)s AND doc_type = ANY(%(t)s) AND status = 'parsed' "
+        "AND (%(b)s::timestamptz IS NULL OR published_at < %(b)s) "
+        "ORDER BY published_at DESC, id DESC LIMIT 1",
+        {"e": entity_id, "t": kinds, "b": before["published_at"] if before else None},
+    ).fetchone()
+    if row is None:
+        which = ("earlier " if before else "") + " or ".join(kinds)
+        raise ToolError(f"{ticker} has no {which} here. See list_filings.")
+    return row
+
+
+def _report_info(row: dict) -> dict:
+    return {
+        "document_id": row["id"],
+        "doc_type": row["doc_type"],
+        "published_at": row["published_at"].date(),
+        "period_end": row["period_end"],
+        "quoted_title": row["title"],
+        "url": row["url"],
+    }
+
+
+def _top_section(unit) -> str:
+    return " > ".join((unit.section or "(no section)").split(" > ")[:2])
+
+
+def _change(c) -> dict:
+    item: dict[str, Any] = {"change": c.change}
+    if c.new:
+        text, cut = _cut(" ".join(c.new.words), SEARCH_TEXT_CHARS if c.old is None else 200)
+        item |= {"quoted_section": c.new.section, "block_ids": c.new.ids, "quoted_text": text,
+                 "quoted_text_cut": cut or None}  # fmt: skip
+    if c.old:
+        item |= {"quoted_previous_section": c.old.section, "previous_block_ids": c.old.ids}
+    if c.new is None:
+        text, cut = _cut(" ".join(c.old.words), SEARCH_TEXT_CHARS)
+        item |= {"quoted_previous_text": text, "quoted_text_cut": cut or None}
+    elif c.old:
+        edits = c.edits()
+        item["similarity"] = round(c.similarity, 2)
+        item["quoted_edits"] = [
+            {"quoted_before": _cut(a, EDIT_CHARS)[0], "quoted_after": _cut(b, EDIT_CHARS)[0]}
+            for a, b in edits[:MAX_EDITS]
+        ]
+        if len(edits) > MAX_EDITS:
+            item["edits_omitted"] = len(edits) - MAX_EDITS
+    return item
 
 
 # --- search_documents -----------------------------------------------------------------------

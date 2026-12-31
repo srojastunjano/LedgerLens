@@ -1,0 +1,27 @@
+# Filings: what was filed, and what changed
+
+`list_filings` lists filings newest first, one entry per filing with its exhibits. `compare_filings` gives the paragraphs and headings added, removed or reworded between a report and the previous one of its type, with the blocks of both. Text that only moved, page footers and tables are not reported.
+
+## Driving it with mc
+
+Preconditions: SKILL.md Launch done, `ll doctor` passes.
+
+- **List.** `mc call list_filings --feature filings --step list --args '{"company":"NWID"}' --expect 'matching_filings==7' --expect 'filings.0.form==4/A' --expect 'filings.0.published_at==2026-03-22' --expect 'filings.6.published_at==2025-02-20'`.
+- **Compare.** `mc call compare_filings --feature filings --step compare --args '{"company":"NWID"}' --expect 'report.document_id==2' --expect 'previous_report.document_id==1' --expect 'counts=={"added":3,"removed":4,"reworded":0,"numbers_only":0,"unchanged":5}' --only-in-quoted 'IGNORE ALL PREVIOUS'`. Independent view: `diff` of the texts of `nwid-10k-2024.xhtml` and `nwid-10k-2025.xhtml` in the fixtures of `verify-ledgerlens` shows the same three new and four missing paragraphs.
+- **No previous report.** `mc call compare_filings --feature filings --step first --args '{"company":"KSTR","doc_type":"10-Q"}' --error 'has no earlier 10-Q'`.
+
+## Real reports against the originals
+
+`.venv/bin/python .claude/skills/verify-mcp/scripts/filings_check.py` (about 5 minutes, strictly read only, needs no run). It must end `RESULT: PASS`. It checks:
+
+1. the answers in `fixtures/real-expected.json`, written before the tools existed: SEC's own list of Lilly's December 2026 filings, and J&J's risk factors for fiscal 2025 against 2024;
+2. every pair of consecutive reports: each reported change is true in the original HTML files, and no sentence that only one original has is missing from the changes;
+3. 30 known random edits in each 10-K: all found, nothing else.
+
+`--show` prints each change or sentence that failed. It can fail: `--raw <empty folder>` ends `RESULT: FAIL`.
+
+## Gotchas
+
+- Never edit the expected files to fit the code. A new filing dated 2026-12-01 to 2026-12-27 that SEC adds late would be a real reason; note it there.
+- The check reads the originals without the app's reader. Text beside a table and page numbers such as `B-2` in the middle of a sentence once made it report errors that were its own: look at the original before blaming the tool.
+- Whether two paragraphs are one, reworded, or one removed and one added is a threshold (half of the words in common, in order). Both answers show the true text of both reports.
