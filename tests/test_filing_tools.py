@@ -2,6 +2,8 @@
 fixtures/mcp were written by hand before the tools existed: do not edit them to fit the code."""
 
 import json
+import random
+import re
 import time
 from pathlib import Path
 
@@ -145,6 +147,7 @@ def test_one_kind_of_change_and_reading_on_with_offset(session):
         assert out["counts"] == EXPECTED["whole_report"]["counts"]  # always of all kinds
     pages, offset = [], 0
     while offset is not None:
+        assert len(pages) < 20, "reading on does not end"
         out = session.call("compare_filings", company="BETA", limit=4, offset=offset)
         pages += out["changes"]
         offset = out.get("next_offset")
@@ -288,6 +291,10 @@ def test_a_paragraph_that_a_page_break_splits_in_another_place_is_one_paragraph(
     ]
 
 
+def test_the_same_words_with_other_cell_borders_are_not_a_change():
+    assert changes(["Segment | North | South"], ["Segment North South"]) == ([], [[100]])
+
+
 def test_the_same_words_before_and_after_are_never_a_change():
     # Without B between them, the page break joins the open-ended line and C in the new report.
     line, c = A.rstrip("."), "Temporary differences at the end of both years were as follows:"
@@ -322,6 +329,18 @@ R = (
     "Competitors may introduce cheaper products that could take market share from us in several "
     "regions. Our lease of the main office expires next year and the renewal terms are uncertain."
 )
+MDA = [
+    "Net sales increased in the year because customers bought more of our known products.",
+    "Operating income was higher than in the year before because our factories made more units.",
+    "The cash we hold is enough to pay the debts that fall due in the next twelve months.",
+]
+MDA_NEW = "The board approved a plan to build a new factory in the south that opens in two years."
+CURLY = "The Company’s “plan” — see section 5 — depends on factories and one site in the south."
+QUOTES_OLD = ("The Company’s “plan” depends on our factories and one risk of fire in the "
+              "Company’s south region of the country.")
+QUOTES_NEW = ("The Company's \"plan\" depends on our factories and one risk of theft in the "
+              "Company's south region of the country.")
+FIRST = "Net sales grew in the fourth quarter because customers bought many more of our goods"
 RISK = "Our factories could stop producing after a fire, a flood or a long strike at one site."
 PIECE = "and part {} continues with more words without any end mark up to here"
 HUGE = 3_000_000
@@ -351,14 +370,16 @@ def more(test_url, world):
             c.execute("INSERT INTO entity_identifiers VALUES (%s, 'ticker', %s)", (eid, ticker))
             return eid
 
-        def document(eid, label, doc_type, published, blocks, title="Report"):
+        def document(eid, label, doc_type, published, blocks, title="Report", status="parsed",
+                     filing=None, period_end=None):  # fmt: skip
             ref = f"{label}-{doc_type}"
             did = c.execute(
                 "INSERT INTO documents (entity_id, source, source_doc_id, filing_ref, doc_type, "
-                "title, url, published_at, status) VALUES (%s, 'edgar', %s, %s, %s, %s, %s, %s, "
-                "'parsed') RETURNING id",
-                (eid, ref, ref, doc_type, title, f"https://example.test/{ref}", published),
-            ).fetchone()[0]
+                "title, url, published_at, period_end, status) VALUES (%s, 'edgar', %s, %s, %s, "
+                "%s, %s, %s, %s, %s) RETURNING id",
+                (eid, ref, filing or ref, doc_type, title, f"https://example.test/{ref}",
+                 published, period_end, status),
+            ).fetchone()[0]  # fmt: skip
             for seq, (kind, section, text) in enumerate(all_blocks(blocks)):
                 c.execute(
                     "INSERT INTO blocks (document_id, seq, kind, section, anchor, text) "
@@ -423,6 +444,108 @@ def more(test_url, world):
                 eid, label, doc_type, f"{day}T12:00:00Z",
                 [SENTENCE, f"The report of {label} says that demand was changing in many regions."],
             )  # fmt: skip
+        def exhibit_report(ticker, old_body, new_body, old_exhibit, new_exhibit, status="parsed"):
+            """Two 10-K whose exhibits (type, blocks) are in the same filing as the report."""
+            eid = company(ticker)
+            docs[ticker] = {}
+            for name, year, body, exhibit in (("old", 2019, old_body, old_exhibit),
+                                              ("new", 2020, new_body, new_exhibit)):  # fmt: skip
+                when, label = f"{year}-02-01T12:00:00Z", f"{ticker}{name}"
+                docs[ticker][name] = document(eid, label, "10-K", when, body)
+                if exhibit:
+                    docs[ticker][f"ex_{name}"] = document(
+                        eid, label, exhibit[0], when, exhibit[1], filing=f"{label}-10-K",
+                        status=status if name == "new" else "parsed",
+                    )  # fmt: skip
+            return eid
+
+        new_ex = [MDA[0], MDA[1].replace("higher", "lower").replace("more", "fewer"), MDA_NEW]
+        eid = exhibit_report("XEX", [SENTENCE], [SENTENCE], ("EX-13.1", MDA), ("EX-13", new_ex))
+        document(eid, "XEXnew", "EX-99.1", "2020-02-01T12:00:00Z", [UNIONS],
+                 filing="XEXnew-10-K")  # an exhibit of the same filing that is not an EX-13
+        document(company("XEXB"), "XEXB", "EX-13", "2020-02-01T12:00:00Z", [UNIONS],
+                 filing="XEXnew-10-K")  # another company with the same filing_ref
+        exhibit_report("XEX2", [SENTENCE, MDA[0]], [SENTENCE], None, ("EX-13", [MDA[0]]))
+        exhibit_report("XEX3", [SENTENCE], [SENTENCE], None, ("EX-13", []), status="queued")
+        eid = exhibit_report("XEXW", [SENTENCE, MDA[0]], [SENTENCE], None, ("EX-13", [MDA[0]]))
+        document(eid, "XEXWq", "10-K", "2021-02-01T12:00:00Z", [], status="queued")
+        eid = exhibit_report("XEXN", [SENTENCE], [SENTENCE], None, ("EX-13", MDA))
+        for n in range(1, 12):  # twelve exhibits 13 in all, in the new filing
+            document(eid, f"XEXNnew{n}", f"EX-13.{n}", "2020-02-01T12:00:00Z", MDA,
+                     filing="XEXNnew-10-K")  # fmt: skip
+        eid = company("XAMEND")
+        docs["XAMEND"] = {}
+        for label, doc_type, day in (
+            ("a17", "10-K/A", "2018-06-01"), ("k18", "10-K", "2019-02-01"),
+            ("k19", "10-K", "2020-02-01"), ("q19a", "10-Q/A", "2020-04-01"),
+            ("b00", "10-K/A", "2019-02-01"),  # of the time of the previous report: not after it
+            *((f"b{n:02d}", "10-K/A", f"2020-03-{n:02d}") for n in range(1, 13)),
+        ):  # fmt: skip
+            docs["XAMEND"][label] = document(eid, label, doc_type, f"{day}T12:00:00Z", [SENTENCE])
+        words = [f"w{i}" for i in range(2800)]
+        changed = (words[:3] + ["new1", "new2", "new3"] + words[6:700]  # a short edit
+                   + [f"x{i}" for i in range(600)] + words[1300:1900]  # 600 words replaced
+                   + words[2500:2600] + [f"y{i}" for i in range(600)] + words[2600:])  # fmt: skip
+        pair("XCUT", [" ".join(words)], [" ".join(changed)])  # 600 words gone, 600 put in
+        eid = pair("XALL", [UNIONS], [UNIONS, *bulk])
+        for label, doc_type, year in (("XALLo", "EX-13.1", 2019), ("XALLn", "EX-13", 2020)):
+            document(eid, label + "x", doc_type, f"{year}-02-01T12:00:00Z", [MDA[0]],
+                     filing=f"{label}-10-K")  # fmt: skip
+        for n in range(12):
+            document(eid, f"XALLq{n}", "10-K", f"2021-0{1 + n % 9}-01T12:00:00Z", [],
+                     status="queued")  # fmt: skip
+            document(eid, f"XALLa{n}", "10-K/A", f"2020-03-{1 + n:02d}T12:00:00Z", [UNIONS])
+        # list_filings: a filing whose documents differ, and two with the same time
+        eid = company("XLIST")
+        for ref, doc_type, when, period, status in (
+            ("0000001-a", "EX-10.1", "2020-03-10T01:00:00Z", "2020-06-30", "parsed"),
+            ("0000001-a", "S-1", "2020-03-09T10:00:00Z", "2020-03-31", "downloaded"),
+            ("0000002-b", "8-K", "2020-03-10T01:00:00Z", None, "failed"),
+            ("0000003-c", "8-K", "2020-06-01T02:30:00Z", None, "parsed"),
+        ):  # fmt: skip
+            document(eid, f"XLIST{ref}", doc_type, when, [], status=status, filing=ref,
+                     period_end=period)  # fmt: skip
+        c.execute("UPDATE documents SET fetched_at = '2027-01-05T00:00:00Z' WHERE entity_id = %s",
+                  (eid,))  # fmt: skip
+        eid = company("XLIST2")
+        document(eid, "XLIST2", "8-K", "2020-03-10T01:00:00Z", [])
+        c.execute("UPDATE documents SET fetched_at = '2027-02-07T00:00:00Z' WHERE entity_id = %s",
+                  (eid,))  # fmt: skip
+        # compare_filings: the details of what is compared and how it is told
+        three = "Part I > Item 1A. Risk Factors > Supply risks"
+        pair("XSEC3", [("paragraph", three, RISK)],
+             [("paragraph", three, RISK.replace("one", "a"))])  # fmt: skip
+        for size in (20, 21):
+            pieces = [PIECE.format(i) for i in range(size)]
+            pair(f"XIDS{size}", pieces, [p.replace("continues", "carries") if i == 10 else p
+                                         for i, p in enumerate(pieces)])  # fmt: skip
+        control = " ".join(f"w{i} filler" for i in range(60))
+        pair("XEDITC6", [control], [" ".join(
+            "\x02" * 1000 if i % 20 == 19 else "\x01" * 1000 if i % 20 == 18 else w
+            for i, w in enumerate(control.split()))])  # fmt: skip
+        pair("XQUOTE", [UNIONS], [UNIONS, CURLY])
+        pair("XQUOTE2", [QUOTES_OLD], [QUOTES_NEW])
+        before, after = FIRST.replace("goods", "products"), "in every region and we expect more."
+        pair("XFACT", [("paragraph", "S", f"{FIRST} {after}")],
+             [("paragraph", "S", before), ("fact", "S", "1,200"),
+              ("paragraph", "S", after)])  # fmt: skip
+        eid = company("XTIE")
+        days = ("2019-02-01", "2019-02-01", "2020-02-01")
+        docs["XTIE"] = [document(eid, f"XTIE{n}", "10-K", f"{day}T12:00:00Z", [SENTENCE])
+                        for n, day in enumerate(days)]  # fmt: skip
+        eid = company("XKT")
+        for label, doc_type, day in (("kt0", "10-K", "2013-02-01"), ("kt1", "10-KT", "2014-02-01")):
+            document(eid, label, doc_type, f"{day}T12:00:00Z", [SENTENCE])
+        eid = company("XAMEND2")
+        docs["XAMEND2"] = {}
+        for label, status, day in (
+            ("w_same", "queued", "2019-02-01"), ("w_q", "queued", "2021-02-01"),
+            ("w_d", "downloaded", "2021-03-01"), ("w_f", "failed", "2021-04-01"),
+        ):  # fmt: skip
+            docs["XAMEND2"][label] = document(eid, label, "10-K", f"{day}T12:00:00Z", [],
+                                              status=status)  # fmt: skip
+        for label, day in (("k18", "2019-02-01"), ("k19", "2020-02-01")):
+            docs["XAMEND2"][label] = document(eid, label, "10-K", f"{day}T12:00:00Z", [SENTENCE])
     return docs
 
 
@@ -795,3 +918,632 @@ def test_only_reports_published_after_the_previous_one_are_not_compared_yet(
     finally:
         with connect(test_url) as c:
             c.execute("DELETE FROM documents WHERE id = ANY(%s)", (ids,))
+
+
+# --- F13 to F16: an EX-13 in the same filing as the report -------------------------------------
+
+
+def exhibits(out):
+    return sorted(
+        (e["belongs_to"], e["document_id"], e["doc_type"], e["text_available"])
+        for e in out["exhibits_not_compared"]
+    )
+
+
+def test_an_ex_13_of_the_compared_filings_is_listed_and_the_warning_says_how_to_compare_it(
+    session, more
+):
+    ids = more["XEX"]
+    out = session.call("compare_filings", company="XEX")
+    assert exhibits(out) == [
+        ("previous_report", ids["ex_old"], "EX-13.1", True),
+        ("report", ids["ex_new"], "EX-13", True),
+    ]  # not the EX-99.1 of the filing, nor the EX-13 of another company with the same reference
+    warning = out["warning"]
+    assert "not compared" in warning
+    assert f"document_id={ids['ex_new']}" in warning
+    assert f"previous_document_id={ids['ex_old']}" in warning
+    assert "exhibits_not_compared" not in session.call("compare_filings", company="BETA")
+
+
+def test_when_only_one_filing_has_an_ex_13_its_paragraphs_may_only_have_moved(session, more):
+    ids = more["XEX2"]
+    out = session.call("compare_filings", company="XEX2")
+    assert exhibits(out) == [("report", ids["ex_new"], "EX-13", True)]
+    (change,) = out["changes"]
+    assert (change["change"], change["quoted_previous_text"]) == ("removed", MDA[0])
+    warning = out["warning"].lower()
+    assert "only one of the two reports" in warning and "moved" in warning
+
+
+def test_at_most_ten_exhibits_of_a_filing_are_listed(session, more):
+    out = session.call("compare_filings", company="XEXN")
+    listed = out["exhibits_not_compared"]
+    assert len(listed) == 10 and {e["belongs_to"] for e in listed} == {"report"}
+    assert [e["doc_type"] for e in listed] == sorted(e["doc_type"] for e in listed)
+    assert "give their ids as document_id and previous_document_id" in out["warning"]
+
+
+def test_two_ex_13_can_be_compared_with_each_other(session, more):
+    ids = more["XEX"]
+    out = session.call(
+        "compare_filings", company="XEX", document_id=ids["ex_new"],
+        previous_document_id=ids["ex_old"],
+    )  # fmt: skip
+    assert out["counts"] == {"added": 1, "removed": 1, "reworded": 1, "numbers_only": 0,
+                             "unchanged": 1}  # fmt: skip
+    assert [c["change"] for c in out["changes"]] == ["added", "removed", "reworded"]
+    assert "exhibits_not_compared" not in out and "warning" not in out
+
+
+def test_an_ex_13_whose_text_is_not_stored_is_listed_and_not_promised_as_comparable(
+    session, more
+):
+    ids = more["XEX3"]
+    out = session.call("compare_filings", company="XEX3")
+    assert exhibits(out) == [("report", ids["ex_new"], "EX-13", False)]
+    assert "not stored yet" in out["warning"] and "giving" not in out["warning"]
+
+
+def test_the_warning_about_newer_reports_not_stored_survives_the_one_about_the_ex_13(
+    session, more
+):
+    out = session.call("compare_filings", company="XEXW")
+    assert len(out["not_compared_yet"]) == 1 and len(out["exhibits_not_compared"]) == 1
+    warning = out["warning"]
+    assert "Newer reports" in warning and "EX-13" in warning
+    assert warning.index("Newer reports") < warning.index("EX-13")
+
+
+# --- F21: amendments ---------------------------------------------------------------------------
+
+
+def test_an_amendment_published_after_the_previous_report_is_listed_unless_it_is_compared(
+    session, more
+):
+    ids = more["XKIND"]
+    out = session.call("compare_filings", company="XKIND")
+    assert out["amendments_not_compared"] == [
+        {"document_id": ids["ka25"], "doc_type": "10-K/A", "published_at": "2015-08-01"}
+    ]
+    assert "amendment" in out["warning"] and "document_id" in out["warning"]
+    out = session.call("compare_filings", company="XKIND", document_id=ids["k26"],
+                       previous_document_id=ids["ka25"])  # fmt: skip
+    assert "amendments_not_compared" not in out and "warning" not in out
+    out = session.call("compare_filings", company="XKIND", document_id=ids["ka25"],
+                       previous_document_id=ids["k25"])  # fmt: skip
+    assert "amendments_not_compared" not in out
+
+
+def test_at_most_ten_amendments_are_listed_oldest_first_and_only_of_the_same_type(session, more):
+    ids = more["XAMEND"]  # a 10-K/A before the previous 10-K and a 10-Q/A are not listed
+    out = session.call("compare_filings", company="XAMEND")
+    assert [a["document_id"] for a in out["amendments_not_compared"]] == [
+        ids[f"b{n:02d}"] for n in range(1, 11)
+    ]
+
+
+# --- F22: an edit that was cut -----------------------------------------------------------------
+
+
+def test_an_edit_longer_than_the_limit_says_it_was_cut_and_a_short_one_does_not(session, more):
+    out = session.call("compare_filings", company="XCUT")
+    assert "quoted_edit_cut" in out["note"] and "open_source" in out["note"]
+    (change,) = out["changes"]
+    short, replaced, gone, put_in = change["quoted_edits"]
+    assert "quoted_edit_cut" not in short and not short["quoted_before"].endswith("...")
+    assert all(e["quoted_edit_cut"] is True for e in (replaced, gone, put_in))
+    assert all(replaced[k].endswith(" ...") and len(replaced[k]) < 410
+               for k in ("quoted_before", "quoted_after"))  # fmt: skip
+    assert gone["quoted_before"].endswith(" ...") and not gone["quoted_after"].endswith("...")
+    assert put_in["quoted_after"].endswith(" ...") and not put_in["quoted_before"].endswith("...")
+    (whole,) = session.call("compare_filings", company="XEDIT")["changes"]
+    assert all("quoted_edit_cut" not in e for e in whole["quoted_edits"])
+
+
+# --- F20: tables hold text -----------------------------------------------------------------------
+
+
+def test_the_note_and_the_description_say_that_tables_hold_text_and_where_to_find_it(
+    session, more
+):
+    note = session.call("compare_filings", company="XFLAG")["note"]
+    tool = {t.name: t for t in session.run(session.client.list_tools()).tools}["compare_filings"]
+    description = " ".join(tool.description.split())
+    (said,) = re.findall(r"tables, which hold text[^)]*\)", note)
+    assert said in description
+    assert "search_documents finds their text" in said and "get_figures" in said
+    assert "use get_figures for numbers" not in note + description
+
+
+# --- F23: the new fields fit ---------------------------------------------------------------------
+
+
+def test_with_every_new_field_the_answer_fits_and_reading_on_moves_forward(session, more):
+    offset, pages, found = 0, 0, []
+    while offset is not None and pages < 50:
+        out = session.call("compare_filings", company="XALL", offset=offset, limit=100)
+        assert len(out["exhibits_not_compared"]) == 2
+        assert len(out["amendments_not_compared"]) == len(out["not_compared_yet"]) == 10
+        found, following, pages = found + out["changes"], out.get("next_offset"), pages + 1
+        assert following is None or following > offset
+        offset = following
+    assert len(found) == 100 and pages > 1
+
+
+# --- F18: no transaction is open while the comparison is computed -------------------------------
+
+
+def test_no_transaction_is_open_while_the_comparison_is_computed(
+    monkeypatch, test_url, reader, world
+):
+    for name, value in (("DATABASE_URL", test_url), ("LEDGERLENS_READER_ROLE", reader[0]),
+                        ("LEDGERLENS_READER_PASSWORD", reader[1])):  # fmt: skip
+        monkeypatch.setenv(name, value)
+
+    def idle() -> int:
+        with connect(test_url) as other:
+            return other.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE usename = %s "
+                "AND state LIKE 'idle in transaction%%'",
+                (reader[0],),
+            ).fetchone()[0]
+
+    with mcp_server._db() as conn:
+        conn.execute("SELECT 1")
+        assert idle() == 1  # the check can see an open transaction
+    seen, budgets = [], []
+    change = mcp_server._change
+
+    def watching_change(*args, **kwargs):  # the edits of a change are part of the budget too
+        budgets.append(args[1])
+        return change(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_server, "_change", watching_change)
+
+    def watching(real, at):
+        def wrapper(*args, **kwargs):
+            seen.append(idle())
+            budgets.append(args[at])
+            return real(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(mcp_server, "read", watching(mcp_server.read, 1))
+    monkeypatch.setattr(mcp_server, "compare", watching(mcp_server.compare, 2))
+    out = json.loads(mcp_server.compare_filings(company="BETA"))
+    assert out["counts"] == EXPECTED["whole_report"]["counts"]
+    assert seen == [0, 0, 0]  # reading the two reports, and comparing them
+    assert len({id(b) for b in budgets}) == 1 and len(budgets) > 3  # one budget for the call
+    assert budgets[0].end - time.thread_time() <= 10  # of 10 s of CPU
+
+
+# --- F17: every stage of the comparison is inside the time budget -------------------------------
+
+
+def timed(old: list[str], new: list[str], seconds: float):
+    """compare() of two lists of paragraphs with a budget that starts after they are read:
+    (what happened, CPU seconds it took)."""
+    docs = [read([(start + i, "paragraph", "S", t) for i, t in enumerate(texts)])
+            for texts, start in ((old, 0), (new, 10**6))]  # fmt: skip
+    started = time.thread_time()
+    try:
+        compare(*docs, budget=cmp.Budget(seconds))
+        outcome = "answered"
+    except cmp.TooLong:
+        outcome = "refused"
+    return outcome, time.thread_time() - started
+
+
+def test_a_text_that_repeats_few_words_is_refused_when_the_budget_is_used_up():
+    intro = "Intro paragraph that stays the same in both reports of this company ok."
+    outcome, seconds = timed([intro, "x " * 1500], [intro, "x y " * 750], 1)  # 24 s unchecked
+    assert (outcome, seconds < 3) == ("refused", True)
+
+
+def test_blocks_joined_into_one_paragraph_are_read_in_time_proportional_to_their_number():
+    blocks = [(i, "paragraph", "S", " ".join(f"w{i}{c}" for c in "abcdefghij"))
+              for i in range(3000)]  # fmt: skip
+    started = time.thread_time()
+    (unit,) = read(blocks).units
+    assert time.thread_time() - started < 1  # 16 s when each block rebuilds the paragraph
+    assert unit.ids == list(range(3000)) and len(unit.words) == 30_000
+    with pytest.raises(cmp.TooLong):
+        read(blocks, cmp.Budget(-1))
+
+
+WORDS = ("risk company operations products customers regulatory financial results market "
+         "competition supply chain demand pricing litigation patent clinical trial approval "
+         "sales growth cost inflation tax interest currency liquidity credit").split()  # fmt: skip
+
+
+def sentences(n: int, start: int = 0) -> list[str]:
+    rng = random.Random(start)
+    return [" ".join(f"{rng.choice(WORDS)}{rng.randrange(40)}" for _ in range(12)) + "."
+            for _ in range(n)]  # fmt: skip
+
+
+class Counting(cmp.Budget):
+    """A budget that counts its checks and never runs out."""
+
+    def __init__(self):
+        super().__init__()
+        self.checks = 0
+
+    def check(self):
+        self.checks += 1
+
+
+@pytest.mark.parametrize(
+    "stage, old, new, at_least",
+    [
+        ("blocks read", sentences(600), [], 600),
+        ("page lines", sentences(600), [], 1200),
+        ("units inside a changed one", sentences(40),
+         [f"{a} {b} extra." for a, b in zip(sentences(40)[::2], sentences(40)[1::2], strict=True)],
+         800),
+        ("parts taken out of a changed one", sentences(300),
+         [" ".join(sentences(300)) + " extra."], 600),
+        ("sentences of an added paragraph", sentences(30, 1), [" ".join(sentences(300, 2))], 300),
+    ],
+)  # fmt: skip
+def test_every_stage_of_the_comparison_checks_the_budget_as_often_as_it_has_work(
+    stage, old, new, at_least
+):
+    budget = Counting()
+    if stage in ("blocks read", "page lines"):
+        read([(i, "paragraph", "S", t) for i, t in enumerate(old)], budget)
+    else:
+        docs = [read([(start + i, "paragraph", "S", t) for i, t in enumerate(texts)])
+                for texts, start in ((old, 0), (new, 10**6))]  # fmt: skip
+        try:
+            compare(*docs, budget=budget)
+        except cmp.TooLong:
+            pass
+    assert budget.checks >= at_least, stage
+
+
+# --- F1: a part of a changed paragraph starts at a word or after a hyphen -----------------------
+
+SEE = "See the section titled Industry Market and Other Data for a description of our figures."
+BREAK = "17 Institute for Human Data Science, Global Medicine Use Trends 2026, February 2026."
+
+
+def test_a_footnote_number_that_ends_in_the_number_of_another_is_numbers_only_not_a_part():
+    old = ["1 " + SEE, UNIONS, A, "6 " + SEE]  # in the new report, 11 stands where 6 stood
+    new = [UNIONS, A, "11 " + SEE]
+    assert changes(old, new) == ([("numbers_only", [3], [102])], [[100], [101]])
+
+
+def test_a_paragraph_that_a_page_break_splits_inside_a_hyphenated_word_is_one_paragraph():
+    first = (
+        "Advances in the general capabilities of our models, together with our new hardware "
+        "standard, now allow it to operate lab equipment such as microscopes, liquid handlers, "
+        "and off-the-"
+    )
+    rest = "shelf robotic arms. We believe that compounding capabilities will continue to grow."
+    old = [first.replace("now allow", "allow") + rest]
+    assert changes(old, [first, BREAK, rest]) == (
+        [("added", None, [101]), ("reworded", [0], [100, 102])], [],
+    )  # fmt: skip
+
+
+def test_a_bullet_sign_glued_to_a_paragraph_does_not_hide_the_text_cut_from_it():
+    assert changes([f"•{A} {B}"], [A]) == ([("reworded", [0], [100])], [])
+
+
+# --- list_filings: what a filing shows and in which order ---------------------------------------
+
+
+def test_a_listed_filing_has_its_main_document_first_and_the_time_of_its_newest_document(
+    session, more
+):
+    out = session.call("list_filings", company="XLIST")
+    assert [(f["accession_number"], f["published_at"]) for f in out["filings"]] == [
+        ("0000003-c", "2020-06-01"), ("0000002-b", "2020-03-10"), ("0000001-a", "2020-03-10"),
+    ]  # the same time: the later accession first  # fmt: skip
+    a = out["filings"][2]  # an S-1 posted a day before its exhibit, which has another period
+    assert (a["form"], a["period_end"]) == ("S-1", "2020-03-31")
+    assert [(d["doc_type"], d["text_available"]) for d in a["documents"]] == [
+        ("S-1", False), ("EX-10.1", True),
+    ]  # fmt: skip
+    assert [d["text_available"] for d in out["filings"][1]["documents"]] == [False]  # failed
+
+
+def test_the_newest_fetch_time_is_the_one_of_the_company_asked_for(session, more):
+    def fetched(**args):
+        return session.call("list_filings", **args)["newest_document_fetched_at"]
+
+    assert fetched(company="XLIST").startswith("2027-01-05")
+    assert fetched(company="XLIST2").startswith("2027-02-07")
+    assert fetched().startswith("2027-02-07")
+
+
+def test_a_list_cut_by_its_limit_says_how_to_narrow_it_and_one_day_is_a_range(session, more):
+    out = session.call("list_filings", company="XLIST", limit=1)
+    assert out["truncated"] is True and "date range" in out["how_to_narrow"]
+    day = {"company": "XLIST", "published_from": "2020-06-01", "published_to": "2020-06-01"}
+    assert [f["accession_number"] for f in session.call("list_filings", **day)["filings"]] == [
+        "0000003-c"
+    ]
+
+
+def test_the_dates_of_the_filter_are_utc_whatever_the_time_zone_of_the_server(
+    test_url, reader, more
+):
+    env = server_env(test_url, *reader, PGTZ="America/New_York")  # 22:30 on May 31 there
+    with Session(env) as ny:
+        ask = {"company": "XLIST", "published_from": "2020-06-01", "published_to": "2020-06-01"}
+        assert [f["accession_number"] for f in ny.call("list_filings", **ask)["filings"]] == [
+            "0000003-c"
+        ]
+        ask = {"company": "XLIST", "published_from": "2020-05-31", "published_to": "2020-05-31"}
+        assert ny.call("list_filings", **ask)["count"] == 0
+
+
+# --- compare_filings: what is compared and how it is told ---------------------------------------
+
+
+def test_the_latest_report_of_a_kind_may_be_a_10_kt_and_the_latest_of_equal_time_is_the_last(
+    session, more
+):
+    out = session.call("compare_filings", company="XKT")
+    assert (out["report"]["doc_type"], out["previous_report"]["doc_type"]) == ("10-KT", "10-K")
+    out = session.call("compare_filings", company="XTIE")
+    assert out["previous_report"]["document_id"] == more["XTIE"][1]
+
+
+def test_reports_without_stored_text_are_listed_only_when_newer_than_the_previous_report(
+    session, more
+):
+    ids = more["XAMEND2"]
+    out = session.call("compare_filings", company="XAMEND2")
+    assert [d["document_id"] for d in out["not_compared_yet"]] == [
+        ids["w_q"], ids["w_d"], ids["w_f"]
+    ]  # fmt: skip  (not w_same, of the time of the previous report; downloaded and failed count)
+    assert "not stored yet" in clean(
+        session.fail("compare_filings", company="XAMEND2", document_id=ids["w_d"])
+    )
+
+
+def test_a_report_of_another_company_is_refused_naming_the_argument(session, world):
+    docs = world["docs"]
+    other = docs["GAMA", "f-gama-10k", "10-K"]
+    first = clean(session.fail("compare_filings", company="BETA", document_id=other))
+    second = clean(session.fail("compare_filings", company="BETA", previous_document_id=other))
+    assert re.search(r"(?<!previous_)document_id is not a document of BETA", first)
+    assert "previous_document_id is not a document of BETA" in second
+
+
+def test_the_sections_listed_when_none_matches_are_those_of_the_new_report(session, more):
+    out = session.call("compare_filings", company="XSEC", section="zebra")
+    assert [s["quoted_section"] for s in out["sections"]] == [
+        "Part II – Item 7. Management’s Discussion"
+    ]
+
+
+def test_a_section_is_told_by_its_two_top_levels(session, more):
+    out = session.call("compare_filings", company="XSEC3")
+    assert [s["quoted_section"] for s in out["changes_by_section"]] == [
+        "Part I > Item 1A. Risk Factors"
+    ]
+
+
+def test_a_limit_is_the_size_of_a_page_and_block_ids_left_out_are_counted(session, more):
+    out = session.call("compare_filings", company="BETA", limit=3)
+    assert out["count"] == len(out["changes"]) == 3 and out["next_offset"] == 3
+    for size, omitted in ((20, None), (21, 1)):
+        (change,) = session.call("compare_filings", company=f"XIDS{size}")["changes"]
+        for key in ("block_ids", "previous_block_ids"):
+            assert (len(change[key]), change.get(key + "_omitted")) == (20, omitted)
+
+
+def test_edits_dropped_to_fit_are_counted_even_when_fewer_than_the_most_shown(session, more):
+    (change,) = session.call("compare_filings", company="XEDITC6")["changes"]
+    assert len(change["quoted_edits"]) + change["edits_omitted"] == 6
+    assert 1 <= len(change["quoted_edits"]) < 6
+
+
+def test_the_words_of_a_paragraph_are_quoted_as_the_filing_has_them(session, more):
+    (change,) = session.call("compare_filings", company="XQUOTE")["changes"]
+    assert change["quoted_text"] == CURLY
+    (change,) = session.call("compare_filings", company="XQUOTE2")["changes"]
+    assert change["quoted_edits"] == [
+        {"quoted_before": "factories and one risk of fire in the Company’s south region",
+         "quoted_after": "factories and one risk of theft in the Company's south region"}
+    ]  # one edit: the style of quotes is not a change  # fmt: skip
+
+
+def test_a_tagged_fact_inside_a_paragraph_does_not_stop_its_two_halves_from_being_one(
+    session, more
+):
+    (change,) = session.call("compare_filings", company="XFACT")["changes"]
+    assert change["change"] == "reworded" and len(change["block_ids"]) == 2
+
+
+def test_the_sections_of_an_answer_are_dropped_until_it_fits():
+    sections = [{"quoted_section": "S" * 200} for _ in range(200)]
+    payload = {"sections": sections, "changes": []}
+    fitted = mcp_server._fit_sections(payload, "sections", 200)
+    assert len(mcp_server._dump(fitted)) <= mcp_server.MAX_RESPONSE_CHARS - 400
+    assert fitted["sections_omitted"] == 200 - len(fitted["sections"]) > 0
+    assert len(mcp_server._dump({"sections": sections[:5], "changes": []})) < 2000
+
+
+def test_reading_on_with_next_offset_always_ends(session):
+    offset, seen = 0, []
+    while offset is not None:
+        assert len(seen) < 20, "next_offset does not move forward"
+        seen.append(offset)
+        offset = session.call("compare_filings", company="BETA", limit=4, offset=offset).get(
+            "next_offset"
+        )
+    assert seen == [0, 4]
+
+
+# --- the rules of the comparison, at their limits -----------------------------------------------
+
+
+def test_the_budget_is_ten_seconds_of_cpu_and_the_limit_itself_is_allowed(monkeypatch):
+    now = [50.0]
+    monkeypatch.setattr(cmp.time, "thread_time", lambda: now[0])
+    for make, limit in ((cmp.Budget, 10), (lambda: cmp.Budget(2), 2)):
+        now[0] = 50.0
+        budget = make()
+        now[0] = 50.0 + limit
+        budget.check()
+        now[0] += 0.01
+        with pytest.raises(cmp.TooLong):
+            budget.check()
+
+
+def words(prefix: str, n: int) -> str:
+    return " ".join(token(prefix, i) for i in range(n))
+
+
+FILLER = words("filler", 30)
+
+
+def test_a_text_of_eight_words_inside_another_paragraph_is_not_new_but_seven_words_are():
+    eight, seven = words("eight", 8), words("seven", 7)
+    assert changes([f"{eight} {FILLER}"], [eight]) == ([("reworded", [0], [100])], [])
+    assert changes([f"{seven} {FILLER}"], [seven]) == (
+        [("added", None, [100]), ("removed", [0], None)], []
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("size, joined", [(8, True), (7, False)])
+def test_a_line_goes_on_in_the_next_one_only_when_it_has_eight_words(size, joined):
+    text = read([(0, "paragraph", "S", words("a", size)), (1, "paragraph", "S", "and so on")])
+    assert [u.ids for u in text.units] == ([[0, 1]] if joined else [[0], [1]])
+
+
+@pytest.mark.parametrize(
+    "end, joined",
+    [("", True), (",", True), (":", False), (";", False), (".", False), ('."', False),
+     ("?", False), ("!", False)],
+)  # fmt: skip
+def test_a_line_that_ends_like_a_sentence_is_not_continued_by_the_next_one(end, joined):
+    text = read([(0, "paragraph", "S", words("a", 9) + end), (1, "paragraph", "S", "and so on")])
+    assert [u.ids for u in text.units] == ([[0, 1]] if joined else [[0], [1]])
+
+
+def test_a_paragraph_that_a_page_break_splits_is_one_even_when_the_next_part_starts_in_capitals():
+    footers = [(i, "paragraph", "S", f"Report {i + 1}") for i in range(4)]
+    blocks = [*footers, (4, "paragraph", "S", words("a", 9)), (5, "paragraph", "S", "Report 5"),
+              (6, "paragraph", "S", "The rest of it goes on.")]  # fmt: skip
+    assert [u.ids for u in read(blocks).units] == [[4, 6]]
+
+
+def test_a_joined_paragraph_has_the_section_and_the_place_of_its_first_block():
+    blocks = [(0, "paragraph", "Item A", words("a", 9)), (1, "paragraph", "Item B", "and two"),
+              (2, "paragraph", "Item C", "and three"),
+              (3, "paragraph", "Item D", "A complete paragraph, with words in it.")]  # fmt: skip
+    (joined, other) = read(blocks).units
+    assert (joined.ids, joined.section) == ([0, 1, 2], "Item A")
+    found, _ = compare(read([(9, "paragraph", "S", SENTENCE)]), read(blocks))
+    assert [c.new.ids for c in found if c.new] == [[0, 1, 2], [3]]
+
+
+@pytest.mark.parametrize(
+    "lines, footers",
+    [([f"Page {n}" for n in range(1001, 1006)], True),
+     ([f"Page {n}" for n in range(10001, 10006)], False),
+     ([f"{words('w', 7)} {n}" for n in range(1, 6)], True),
+     ([f"{words('w', 8)} {n}" for n in range(1, 6)], False),
+     (["Page 3"] * 5, False)],
+)  # fmt: skip
+def test_only_short_lines_ending_in_a_rising_page_number_are_page_footers(lines, footers):
+    assert (run([SENTENCE], [SENTENCE, *lines]) == []) is footers
+
+
+def test_two_paragraphs_with_exactly_half_the_words_in_common_are_one():
+    old = f"{words('common', 10)} {words('old', 10)}"
+    new = f"{words('common', 10)} {words('new', 10)}"
+    assert [c.change for c in run([old], [new])] == ["reworded"]
+    inside = words("c", 5)  # a quarter of the 20 words of both together, standing in the other
+    assert [c.change for c in run([f"{words('x', 10)} {inside}"], [inside])] == ["reworded"]
+
+
+def change_words(text: str, *places: int) -> str:
+    return " ".join("changed" if i in places else w for i, w in enumerate(text.split()))
+
+
+def test_the_most_similar_paragraphs_are_paired_first_and_a_paragraph_pairs_only_once(
+    monkeypatch,
+):
+    p1, p2 = words("one", 24) + ".", words("two", 24) + "."
+    close_1, close_2 = change_words(p1, 3), change_words(p2, 3)
+    far_1 = change_words(p1, 3, 7, 11)  # also like p1, but less than close_1
+    expected = [("added", None, [100]), ("reworded", [0], [101]), ("reworded", [1], [102])]
+    assert changes([p1, p2], [far_1, close_1, close_2])[0] == expected
+    monkeypatch.setattr(cmp, "MAX_PAIRS", 2)  # the two best are kept, not the two worst
+    assert changes([p1, p2], [far_1, close_1, close_2])[0] == expected
+
+
+def test_the_words_of_an_unchanged_part_are_left_out_when_a_paragraph_is_paired():
+    kept, edited = words("kept", 40) + ".", words("old", 20) + "."
+    new = f"{kept} {change_words(edited, 3)}"
+    assert changes([kept, edited], [new]) == ([("reworded", [0, 1], [100])], [])
+
+
+def test_the_parts_of_a_paragraph_are_joined_in_the_order_of_the_report():
+    assert changes([f"{A} {B}"], [A, B.replace("flood", "theft")]) == (
+        [("reworded", [0], [100, 101])], []
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("end, kept", [(".", True), ("?", True), ("!", True)])
+def test_a_whole_sentence_of_eight_words_in_the_other_report_is_told_for_any_end_mark(end, kept):
+    shared = f"{words('shared', 8)}{end}"
+    other = f"{words('other', 10)}."
+    old = read([(0, "paragraph", "S", shared), (1, "paragraph", "S", f"{FILLER}.")])
+    new = read([(100, "paragraph", "S", shared), (101, "paragraph", "S", f"{FILLER}."),
+                (102, "paragraph", "S", f"{shared} {other}")])  # fmt: skip
+    found, _ = compare(old, new)
+    assert [(c.change, c.partly) for c in found] == [("added", kept)]
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [("Sales were 1,200.5 million in the United States last year and rose again",
+      "Sales were 12 million in the United States last year and rose again"),
+     *((f"Our lease of the main office expires in {month} and may be renewed again",
+        "Our lease of the main office expires in June and may be renewed again")
+       for month in ("January February March April May July August September October "
+                     "November December").split())],
+)  # fmt: skip
+def test_numbers_in_any_format_and_every_month_name_alone_are_not_a_rewording(old, new):
+    assert [c.change for c in run([old], [new])] == ["numbers_only"]
+
+
+def test_a_paragraph_with_a_dash_of_any_kind_is_the_same_as_with_a_plain_one():
+    assert changes(["Sales — up"], ["Sales - up"]) == ([], [[100]])
+
+
+def test_the_edits_of_a_paragraph_show_its_words_as_the_filing_has_them():
+    (change,) = run([QUOTES_OLD], [QUOTES_NEW])
+    assert change.edits(cmp.Budget()) == [
+        ("factories and one risk of fire in the Company’s south region",
+         "factories and one risk of theft in the Company's south region")
+    ]  # fmt: skip
+
+
+def test_a_text_too_long_to_compare_is_refused_when_only_one_side_is_long():
+    long = " ".join(f"w{i % 700}" for i in range(cmp.MAX_WORDS + 1))
+    with pytest.raises(cmp.TooLong):
+        run([long], [long[: -len(" w700")]])
+
+
+def test_a_part_may_start_after_a_cell_border_or_a_sign_that_has_no_letters():
+    nine = words("x", 9) + "."
+    assert changes([nine], [f"Cell | {nine} and more new words here."]) == (
+        [("reworded", [0], [100])], []
+    )  # fmt: skip
+
+
+def test_the_first_place_where_a_part_stands_may_be_inside_a_word_and_the_next_one_not():
+    eight = " ".join(["aa"] * 8)
+    assert changes([eight], [f"ba {'a' * 16} more new words here"]) == (
+        [("reworded", [0], [100])], []
+    )  # fmt: skip

@@ -596,13 +596,15 @@ def compare_filings(
     section to see its changes; without one, `changes_by_section` shows where they are.
     NOT reported: text that only moved; a copy removed or added while the same text still
     stands elsewhere in the report; short lines repeated with a rising number (taken as page
-    footers); tables."""
+    footers); tables, which hold text as well as numbers (search_documents finds their text;
+    get_figures has the tagged numbers)."""
     limit = _check_limit(limit, 100)
     offset = _check_id("offset", offset) or 0
     document_id = _check_id("document_id", document_id)
     previous_document_id = _check_id("previous_document_id", previous_document_id)
     words = plain((_check_text("section", section) or "").lower()).split()
-    with _db() as conn:
+    budget = Budget()  # the CPU time of the whole call: reading, comparing and the edits
+    with _db() as conn:  # everything is read here: the comparison is computed after leaving
         entity_id, ticker = _company(conn, company, required=True)
         cur = conn.cursor(row_factory=dict_row)
         latest = _report(cur, entity_id, ticker, document_id, REPEATED.get(doc_type), None)
@@ -619,16 +621,36 @@ def compare_filings(
             "ORDER BY published_at LIMIT 10",
             (entity_id, kinds, previous["published_at"]),
         ).fetchall()  # fmt: skip
-        old, new = (
-            read(
-                conn.execute(
-                    "SELECT id, kind, section, text FROM blocks "
-                    "WHERE document_id = %s AND kind <> 'fact' ORDER BY seq",
-                    (d["id"],),
-                ).fetchall()
-            )
+        amendments = [] if kinds is None else cur.execute(
+            "SELECT id, doc_type, published_at FROM documents WHERE entity_id = %s "
+            "AND doc_type = ANY(%s) AND published_at > %s AND id <> ALL(%s) "
+            "ORDER BY published_at, id LIMIT 10",
+            (entity_id, [f"{k}/A" for k in kinds], previous["published_at"],
+             [latest["id"], previous["id"]]),
+        ).fetchall()  # fmt: skip
+        exhibits = [
+            {"document_id": x["id"], "doc_type": x["doc_type"], "belongs_to": side,
+             "text_available": x["status"] == "parsed"}
+            for side, d in (("report", latest), ("previous_report", previous))
+            for x in cur.execute(
+                "SELECT id, doc_type, status FROM documents WHERE entity_id = %s "
+                "AND filing_ref = %s AND doc_type LIKE 'EX-13%%' AND id <> %s "
+                "ORDER BY doc_type, id LIMIT 10",
+                (entity_id, d["filing_ref"], d["id"]),
+            ).fetchall()
+        ]  # fmt: skip
+        blocks = [
+            conn.execute(
+                "SELECT id, kind, section, text FROM blocks "
+                "WHERE document_id = %s AND kind <> 'fact' ORDER BY seq",
+                (d["id"],),
+            ).fetchall()
             for d in (previous, latest)
-        )
+        ]
+    try:
+        old, new = (read(rows, budget) for rows in blocks)
+    except TooLong:
+        raise ToolError(TOO_LONG) from None
     if not old.units or not new.units:
         raise ToolError("One of these documents has no paragraphs to compare.")
 
@@ -648,7 +670,6 @@ def compare_filings(
             "sections": [{"quoted_section": s} for s in names[:MAX_SECTIONS]],
         }
         return _fit_sections(payload, "sections", len(names))
-    budget = Budget()
     try:
         changes, unchanged = compare(old, new, budget)
     except TooLong:
@@ -684,16 +705,33 @@ def compare_filings(
         "open_source gives the full text of a block. Only paragraphs and headings are compared. "
         "NOT reported: text that only moved; a copy removed or added while the same text still "
         "stands elsewhere in the report; short lines repeated with a rising number (taken as "
-        "page footers); tables (use get_figures for numbers). partly_in_previous_report and "
+        "page footers); tables, which hold text as well as numbers (search_documents finds "
+        "their text; get_figures has the tagged numbers). partly_in_previous_report and "
         "partly_in_report: a whole sentence of the paragraph also stands in the other report. "
-        "A change in wording is not proof of a change in the business.",
+        "quoted_edit_cut: that edit was longer than the limit and was cut; open_source gives the "
+        "whole text. A change in wording is not proof of a change in the business.",
     }
+    warnings = []
     if waiting:
         payload["not_compared_yet"] = [
             {"document_id": d["id"], "doc_type": d["doc_type"],
              "published_at": d["published_at"].date()} for d in waiting
         ]  # fmt: skip
-        payload["warning"] = "Newer reports of this type are known but their text is not stored."
+        warnings.append("Newer reports of this type are known but their text is not stored.")
+    if exhibits:
+        payload["exhibits_not_compared"] = exhibits
+        warnings.append(_exhibit_warning(exhibits))
+    if amendments:
+        payload["amendments_not_compared"] = [
+            {"document_id": d["id"], "doc_type": d["doc_type"],
+             "published_at": d["published_at"].date()} for d in amendments
+        ]  # fmt: skip
+        warnings.append(
+            "Amendments published after the previous report are not compared (see "
+            "amendments_not_compared): compare one by giving its id as document_id."
+        )
+    if warnings:
+        payload["warning"] = " ".join(warnings)
     narrow = "Name a section or a change kind, or continue with offset = next_offset."
     payload = _fit_sections(payload, "changes_by_section", len(sections), shown[:1])
     payload = _fit(payload, "changes", narrow)
@@ -706,11 +744,39 @@ def compare_filings(
     return payload
 
 
+def _exhibit_warning(exhibits: list[dict]) -> str:
+    """Said when a compared filing has an EX-13, whose text is not compared."""
+    found = {side: [e for e in exhibits if e["belongs_to"] == side and e["text_available"]]
+             for side in ("report", "previous_report")}  # fmt: skip
+    text = (
+        "An EX-13 of the filings compared (often the MD&A and the financial statements of a "
+        "10-K) was not compared: see exhibits_not_compared."
+    )
+    if len({e["belongs_to"] for e in exhibits}) == 1:
+        text += (
+            " Only one of the two reports has one, so a paragraph shown as added or removed may "
+            "only have moved between the report and its exhibit."
+        )
+    if all(len(found[side]) == 1 for side in found):
+        text += (
+            f" To compare them give document_id={found['report'][0]['document_id']} and "
+            f"previous_document_id={found['previous_report'][0]['document_id']}."
+        )
+    elif any(found.values()):
+        text += " To compare two exhibits give their ids as document_id and previous_document_id."
+    else:
+        text += " Its text is not stored yet."
+    return text
+
+
 def _report(cur, entity_id, ticker, document_id, kinds, before: dict | None) -> dict:
     """The document asked for by id, or the newest one of these types with stored text;
     published earlier than `before`, if given."""
     name = "previous_document_id" if before else "document_id"
-    columns = "SELECT id, doc_type, title, url, published_at, period_end, status FROM documents "
+    columns = (
+        "SELECT id, doc_type, title, url, published_at, period_end, status, filing_ref "
+        "FROM documents "
+    )
     if document_id is not None:
         row = cur.execute(
             columns + "WHERE id = %s AND entity_id = %s", (document_id, entity_id)
@@ -797,10 +863,13 @@ def _change(c, budget: Budget) -> dict:
     elif c.old:
         edits = c.edits(budget)
         item["similarity"] = round(c.similarity, 2)
-        shown = [
-            {"quoted_before": _cut(a, EDIT_CHARS)[0], "quoted_after": _cut(b, EDIT_CHARS)[0]}
-            for a, b in edits[:MAX_EDITS]
-        ]
+        shown = []
+        for a, b in edits[:MAX_EDITS]:
+            (before, cut_before), (after, cut_after) = _cut(a, EDIT_CHARS), _cut(b, EDIT_CHARS)
+            edit = {"quoted_before": before, "quoted_after": after}
+            if cut_before or cut_after:
+                edit["quoted_edit_cut"] = True
+            shown.append(edit)
         while shown and len(_dump(item | {"quoted_edits": shown})) > MAX_ITEM_CHARS:
             shown.pop()
         item["quoted_edits"] = shown

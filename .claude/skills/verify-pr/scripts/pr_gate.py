@@ -161,6 +161,9 @@ def g2(a) -> bool:
                          "coverage>=7.10"])
         if code:
             return store(a, "g2", False, "coverage could not be installed", [out], commit)
+        # A .pth file is read only in a site folder, not in one on PYTHONPATH: without this the
+        # processes the tests start (the MCP server) never start coverage and show as not run.
+        (Path(tools) / "sitecustomize.py").write_text(f"import site\nsite.addsitedir({tools!r})\n")
         with copy_of(commit, extra_path=tools) as (folder, env):
             rc, report = folder.parent / "coveragerc", folder.parent / "coverage.json"
             rc.write_text(f"[run]\nsource = {folder}/src/ledgerlens\nparallel = true\n"

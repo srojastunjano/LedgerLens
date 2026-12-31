@@ -72,6 +72,7 @@ def main():
     lines: list[str] = []
     note = lines.append
     db = connect_reader()
+    db.autocommit = True  # a transaction left open is ended by the server after 60 s of waiting
 
     def blocks_text(ids):
         rows = db.execute("SELECT text FROM blocks WHERE id = ANY(%s) ORDER BY id", (ids,))
@@ -232,7 +233,11 @@ def main():
         asyncio.run(go())
         known_edits()
     except Exception as e:
-        note(mc.verdict(False, "ran to the end", f"{type(e).__name__}: {mc.redact(str(e))[:200]}"))
+        why = []  # the exception and what caused it, for example the database error behind a refusal
+        while e is not None and len(why) < 4:
+            why.append(f"{type(e).__name__}: {mc.redact(str(e))[:200]}")
+            e = e.__cause__ or e.__context__
+        note(mc.verdict(False, "ran to the end", " <- ".join(why)))
     after = mc.ll.snapshot(mc.ll.real_url(), mc.ll.real_raw_dir())
     note(mc.verdict(before == after, "real data unchanged"))
     a.feature, a.step = "real-filings", "check"

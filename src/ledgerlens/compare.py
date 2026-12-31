@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import cached_property
 
 SIMILAR = 0.5  # share of words in common, in order, from which two paragraphs are one, reworded
 MIN_WORDS = 8  # shorter text must be equal: it could occur inside another paragraph by chance
@@ -58,6 +59,15 @@ class Unit:
         self.text = " ".join(self.key)
         self.squashed = _squash(self.text)
 
+    @cached_property
+    def starts(self) -> set[int]:
+        """Where the words start in `squashed`."""
+        at, found = 0, set()
+        for word in self.key:
+            found.add(at)
+            at += len(_squash(word))
+        return found
+
 
 @dataclass
 class Text:
@@ -88,40 +98,48 @@ class Change:
         ]
 
 
-def read(blocks: list[tuple[int, str, str | None, str]]) -> Text:
+def read(blocks: list[tuple[int, str, str | None, str]], budget: Budget | None = None) -> Text:
     """The paragraphs, headings and tables of a document, from its (id, kind, section, text)
-    blocks in order. Page footers and numbers are left out, and a paragraph they split is joined."""
+    blocks in order. Page footers and numbers are left out, and a paragraph they split is joined.
+    Raises TooLong when the budget runs out."""
+    budget = budget or Budget()
     rows = [(i, kind, section, text.split()) for i, kind, section, text in blocks]
-    footers = _page_lines([(i, " ".join(w)) for i, kind, _, w in rows if kind == "paragraph"])
-    result: list[Unit] = []
+    footers = _page_lines(
+        [(i, " ".join(w)) for i, kind, _, w in rows if kind == "paragraph"], budget
+    )
+    parts: list[list] = []  # [ids, kind, section, words] of each unit, a boundary being "other"
     page_break = False
     for i, kind, section, words in rows:
+        budget.check()
         if i in footers:
             page_break = True
             continue
         if kind not in ("paragraph", "heading") or not words:
-            result.append(Unit([i], "other", section, [], len(result)))  # a boundary
+            parts.append([[i], "other", section, []])
             page_break = False
             continue
-        last = result[-1] if result else None
+        last = parts[-1] if parts else None
         if (
             last
-            and kind == last.kind == "paragraph"
-            and len(last.words) >= MIN_WORDS
-            and not re.search(r"[.!?:;][\"')\]”’]*$", last.words[-1])
+            and kind == last[1] == "paragraph"
+            and len(last[3]) >= MIN_WORDS
+            and not re.search(r"[.!?:;][\"')\]”’]*$", last[3][-1])
             and (page_break or words[0][0].islower())
         ):
-            result[-1] = Unit([*last.ids, i], kind, last.section, last.words + words, last.order)
+            last[0].append(i)
+            last[3].extend(words)
         else:
-            result.append(Unit([i], kind, section, words, len(result)))
+            parts.append([[i], kind, section, words])
         page_break = False
     tables = [text for _, kind, _, text in blocks if kind == "table"]
-    return Text([u for u in result if u.kind != "other"], tables)
+    units = [Unit(*part, order) for order, part in enumerate(parts) if part[1] != "other"]
+    return Text(units, tables)
 
 
-def _page_lines(paragraphs: list[tuple[int, str]]) -> set[int]:
+def _page_lines(paragraphs: list[tuple[int, str]], budget: Budget) -> set[int]:
     lines: dict[str, list[tuple[int, int]]] = {}
     for i, text in paragraphs:
+        budget.check()
         numbers = re.findall(r"\d+", text)
         if numbers and len(numbers[-1]) < 5 and len(text.split()) <= MIN_WORDS:
             lines.setdefault(re.sub(r"\d+", "#", text), []).append((i, int(numbers[-1])))
@@ -172,12 +190,12 @@ def compare(
             )
     for c in changes:
         if c.change in ("added", "removed"):
-            budget.check()
-            c.partly = _has_sentence(c.new or c.old, run_old if c.new else run_new)
+            c.partly = _has_sentence(c.new or c.old, run_old if c.new else run_new, budget)
 
     # The same words, only cut or joined in another way.
     equal = [c for c in changes if c.old and c.new and _squash(c.old.text) == _squash(c.new.text)]
-    changes = [c for c in changes if c not in equal]
+    same_words = {id(c) for c in equal}
+    changes = [c for c in changes if id(c) not in same_words]
     inside_a_change = {i for c in changes if c.new for i in c.new.ids}
     unchanged = [u for u in same + cut_new if u.ids[0] not in inside_a_change]
     unchanged += [c.new for c in equal]
@@ -224,25 +242,40 @@ def _parts(units: list[Unit], cut: list[Unit], budget: Budget) -> dict[int, list
     """For each unit, the cut units of the other document that stand inside it."""
     found = {}
     for u in units:
-        budget.check()
-        found[id(u)] = [c for c in cut if _inside(c, u)]
+        found[id(u)] = []
+        for c in cut:
+            budget.check()
+            if _inside(c, u):
+                found[id(u)].append(c)
     return found
 
 
 def _inside(part: Unit, unit: Unit) -> bool:
-    # Without spaces: an ending that only gained or lost characters is a rewording too.
-    return part.squashed in unit.squashed
+    """The part stands in the unit, starting at one of its words or after a sign (a bullet, or
+    the hyphen where a page broke a word), never inside a word or a number ("1" is not a part
+    of "11"), and ending anywhere: without spaces, because an ending that only gained or lost
+    characters is a rewording too."""
+    at = unit.squashed.find(part.squashed)
+    while at >= 0:
+        if at in unit.starts or not unit.squashed[at - 1].isalnum():
+            return True
+        at = unit.squashed.find(part.squashed, at + 1)
+    return False
 
 
-def _has_sentence(unit: Unit, running: str) -> bool:
+def _has_sentence(unit: Unit, running: str, budget: Budget) -> bool:
     """A whole sentence of MIN_WORDS words or more of the unit stands in the running text."""
-    sentences = re.split(r"(?<=[.!?]) ", unit.text)
-    return any(len(s.split()) >= MIN_WORDS and _squash(s) in running for s in sentences)
+    for sentence in re.split(r"(?<=[.!?]) ", unit.text):
+        budget.check()
+        if len(sentence.split()) >= MIN_WORDS and _squash(sentence) in running:
+            return True
+    return False
 
 
-def _without(unit: Unit, parts: list[Unit]) -> list[str]:
+def _without(unit: Unit, parts: list[Unit], budget: Budget) -> list[str]:
     text = f" {unit.text} "
     for part in parts:
+        budget.check()
         text = text.replace(f" {part.text} ", " ", 1)
     return text.split()
 
@@ -251,11 +284,11 @@ def _pairs(added, removed, parts_old, parts_new, budget):
     """(similarity, distance, new, old) of the paragraphs similar enough to be the same one: the
     best MAX_PAIRS of them, the most similar first."""
     olds = [(o, words, Counter(words)) for o in removed
-            for words in [_without(o, parts_new[id(o)])]]  # fmt: skip
+            for words in [_without(o, parts_new[id(o)], budget)]]  # fmt: skip
 
     def similar():
         for n in added:
-            words = _without(n, parts_old[id(n)])
+            words = _without(n, parts_old[id(n)], budget)
             count = Counter(words)
             for o, old_words, old_count in olds:
                 budget.check()
@@ -282,13 +315,26 @@ def _join(units: list[Unit]) -> Unit:
     return Unit(ids, first.kind, first.section, [w for u in units for w in u.words], first.order)
 
 
+class _Matcher(SequenceMatcher):
+    """A SequenceMatcher that checks the budget before each search for the longest match, which
+    it makes very many times in a text that repeats few words."""
+
+    def __init__(self, old: list[str], new: list[str], budget: Budget):
+        super().__init__(None, old, new, autojunk=False)
+        self.budget = budget
+
+    def find_longest_match(self, *args, **kwargs):
+        self.budget.check()
+        return super().find_longest_match(*args, **kwargs)
+
+
 def _matcher(old: list[str], new: list[str], budget: Budget) -> SequenceMatcher:
-    """SequenceMatcher cannot be interrupted, and the time it takes grows with the square of the
-    words: refuse the long texts before it starts."""
+    """One search takes time that grows with the square of the words, and cannot be interrupted:
+    refuse the long texts before it starts."""
     budget.check()
     if max(len(old), len(new)) > MAX_WORDS:
         raise TooLong
-    return SequenceMatcher(None, old, new, autojunk=False)
+    return _Matcher(old, new, budget)
 
 
 def _reworded(new: Unit, old: Unit, budget: Budget) -> Change:
