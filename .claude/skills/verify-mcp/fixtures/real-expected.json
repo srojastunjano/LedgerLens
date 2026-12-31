@@ -1,0 +1,44 @@
+{
+  "about": "Expected answers on real filings, written before the tools existed, from sources outside LedgerLens's own tables: SEC's submissions list (data.sec.gov, read 2026-12-30) and a word-by-word comparison of the original HTML files. Phrases are exact text of the originals.",
+  "list_filings": {
+    "args": {"company": "LLY", "published_from": "2026-12-01", "published_to": "2026-12-27"},
+    "filings": [
+      ["0001262388-26-000025", "4", "2026-12-22"],
+      ["0000059478-26-000131", "4", "2026-12-22"],
+      ["0000059478-26-000129", "4", "2026-12-22"],
+      ["0001310215-26-000023", "4", "2026-12-22"],
+      ["0000059478-26-000127", "8-K", "2026-12-07"],
+      ["0001724605-26-000009", "4", "2026-12-02"]
+    ]
+  },
+  "compare_filings": {
+    "args": {"company": "JNJ", "doc_type": "10-K", "section": "risk factors", "period_note": "fiscal 2025 against fiscal 2024"},
+    "report_period_end": "2025-12-28",
+    "previous_period_end": "2024-12-29",
+    "counts": {"added": 7, "removed": 0, "reworded": 8, "numbers_only": 3},
+    "added": [
+      "Risks related to the planned separation of our Orthopaedics business",
+      "The planned separation of the Company's Orthopaedics business may not be completed on the terms",
+      "In October 2025, the Company announced its intention to separate",
+      "The costs to complete the planned separation will be significant",
+      "The Company will incur significant expenses in connection with the planned separation",
+      "Following the planned separation, the price of shares",
+      "The Company cannot predict the effect of the planned separation on the trading price"
+    ],
+    "reworded": [
+      ["The industry’s failure to mitigate the threat of counterfeit medicines", "The threat of counterfeit medicines"],
+      ["We are subject to an increasing number", "The Company is subject to an increasing number"],
+      ["safety alerts, product recalls,", "safety alerts, field actions, such as product recalls,"],
+      ["as led by the Organization for Economic Cooperation and Development", "including global minimum taxes could negatively impact"],
+      ["and Egypt (beginning in the fiscal fourth quarter of 2024) as highly", "and Egypt as highly"],
+      ["Anti-bribery and other regulations", "Anti-corruption and other regulations"],
+      ["Russia-Ukraine war, rising conflict in the Middle East", "Russia-Ukraine war, conflict in the Middle East"],
+      ["increased volume and sophistication of the attacks, there is", "increasing use and reliance on third parties,"]
+    ],
+    "numbers_only": [
+      ["subsidiaries operate 64 manufacturing", "subsidiaries operate 63 manufacturing"],
+      ["25% of 2024 sales", "25% of 2025 sales"],
+      ["In fiscal 2024, approximately 43%", "In fiscal 2025, approximately 43%"]
+    ]
+  }
+}
