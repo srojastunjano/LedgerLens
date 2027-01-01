@@ -9,7 +9,7 @@ LedgerLens is a data layer, not an app: its user surface is the CLI `python -m l
 
 You verify by running the real CLI against the real SEC (small history, one process at a time) and reading the database and files it produced. Every run is isolated: its own database `ledgerlens_verify_<id>` on the shared server, its own scratch `RAW_DIR` and, only when `verify-mcp` asks for it, its own throwaway reader role `ledgerlens_verifyrd_<id>`. The real database, the real `ledgerlens_reader` role, `ledgerlens_test` and `data/raw` are never touched. The SEC is only used by the skills that say so; `verify-search` and `verify-mcp` run offline on the fictional filings in `fixtures/`.
 
-Nine skills share this folder's helper:
+Ten skills share this folder's helper:
 
 | Skill | Use it for |
 | --- | --- |
@@ -22,6 +22,7 @@ Nine skills share this folder's helper:
 | `verify-mcp` | the MCP server driven as a real client, refusals, read-only role, real-data comparison (offline) |
 | `verify-web` | the local page that adds and deletes companies, driven in real Chromium on an isolated copy (real SEC) |
 | `verify-pr` | whether a pull request has been tested enough to merge: six gates over the evidence of the others |
+| `verify-now` | one short check of every feature that exists now: PASS, FAIL or NOT CHECKED |
 
 Always work from the repo root. Define the helper once per shell call (shell state may not persist between calls):
 
@@ -129,7 +130,7 @@ After cleanup confirm: `ll scan` is clean, the evidence folder exists, and `git 
 | `ll cleanup` | compare real data, drop the run database and role, remove scratch |
 | `ll scan PATH...` | look for personal data in files |
 
-The helper is `scripts/ll_verify.py` in this folder (executable, Python from the project venv). The other eight skills call it; they do not copy it (`verify-mcp` adds `mcp_check.py` and `verify-web` `web_check.py`, which import it; `verify-pr` uses only its `scan`).
+The helper is `scripts/ll_verify.py` in this folder (executable, Python from the project venv). The other nine skills call it; they do not copy it (`verify-mcp` adds `mcp_check.py` and `verify-web` `web_check.py`, which import it; `verify-pr` uses only its `scan`).
 
 ## Verified how
 

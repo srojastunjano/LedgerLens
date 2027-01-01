@@ -8,7 +8,7 @@ LedgerLens collects official SEC filings into one source-traceable Postgres data
 - Search: the meaning side is always an exact scan, never the HNSW index (it missed about 30% of the best results on real questions). About 45 ms on the current data.
 - MCP server (`python -m ledgerlens mcp`) with 8 read-only tools: `list_companies`, `list_filings`, `compare_filings`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects as a separate SELECT-only role.
 - Local page to add and delete companies (`python -m ledgerlens web`, http://127.0.0.1:8082).
-- Nine verify skills under `.claude/skills/` (discovery, download, EX-13, processing, search, MCP, web page, pull request gates, whole pipeline). Each checks the real behaviour; all but the pull request gates run in a throwaway database.
+- Ten verify skills under `.claude/skills/` (`verify-now` checks every feature briefly; discovery, download, EX-13, processing, search, MCP, web page, pull request gates, whole pipeline). Each checks the real behaviour; all but the pull request gates run in a throwaway database.
 - Current data: Johnson & Johnson, SpaceX, Anthropic, Eli Lilly and AstraZeneca, 1,362 documents, 148,861 blocks, 74,315 figures, 3,708 insider-trade rows, 51,499 passages, filings up to 2026-12-24.
 - Search benchmark scripts and results from the index investigation: `data/bench-search/` (git-ignored).
 
