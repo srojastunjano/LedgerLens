@@ -1244,6 +1244,23 @@ def test_a_heading_that_a_paragraph_only_cites_is_not_an_unchanged_part_of_it():
     ]  # not the heading, with the paragraph, as the old text of the paragraph
 
 
+def test_a_paragraph_that_a_page_break_splits_inside_a_hyphenated_word_is_one_paragraph():
+    first = (
+        "Advances in the general capabilities of our models, together with our new hardware "
+        "standard, now allow it to operate lab equipment such as microscopes, liquid handlers, "
+        "and off-the-"
+    )
+    rest = "shelf robotic arms. We believe that compounding capabilities will continue to grow."
+    old = [first.replace("now allow", "allow") + rest]
+    assert changes(old, [first, BREAK, rest]) == (
+        [("added", None, [101]), ("reworded", [0], [100, 102])], [],
+    )  # fmt: skip
+
+
+def test_a_bullet_sign_glued_to_a_paragraph_does_not_hide_the_text_cut_from_it():
+    assert changes([f"•{A} {B}"], [A]) == ([("reworded", [0], [100])], [])
+
+
 # --- list_filings: what a filing shows and in which order ---------------------------------------
 
 
