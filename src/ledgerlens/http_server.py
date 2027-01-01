@@ -5,6 +5,8 @@ carry a key; the calls of each key are counted and limited (access.py)."""
 import functools
 import logging
 import time
+from collections import defaultdict
+from contextlib import asynccontextmanager
 
 import anyio
 import psycopg
@@ -21,6 +23,9 @@ from ledgerlens.reader_role import CONNECT, connect_reader, prepare, reader_conn
 log = logging.getLogger("ledgerlens.http")
 
 MAX_BODY = 100_000  # bytes of one request; the longest valid tool call is far smaller
+MAX_CALLS = 4  # tools running at once; the others wait
+MAX_CALLS_PER_KEY = 2  # so that one person cannot keep everybody waiting
+MAX_WAIT = 20  # seconds a call waits for its turn
 LOCAL = ("127.0.0.1", "localhost")
 KEY_ID = "ledgerlens.key_id"  # where a request carries the id of its key, once checked
 POOL = {
@@ -33,6 +38,8 @@ POOL = {
 }
 # Key checks have threads of their own: tools that wait for their turn cannot hold them up.
 _threads = anyio.CapacityLimiter(5)
+_turns = anyio.Semaphore(MAX_CALLS)
+_turns_of_key = defaultdict(lambda: anyio.Semaphore(MAX_CALLS_PER_KEY))
 
 
 class KeyCheck:
@@ -70,26 +77,40 @@ async def _ask(pool: ConnectionPool, fn, *args):
     return await anyio.to_thread.run_sync(run, limiter=_threads)
 
 
+@asynccontextmanager
+async def _turn(key_id: int):
+    """Wait for a turn to run a tool: first among the calls of the key, then among all. Waiting
+    takes no thread. TimeoutError after MAX_WAIT."""
+    with anyio.move_on_after(MAX_WAIT) as wait:
+        async with _turns_of_key[key_id], _turns:
+            wait.deadline = float("inf")  # the limit is for waiting, not for the tool
+            yield
+            return
+    raise TimeoutError
+
+
 async def _count_calls(keys: ConnectionPool, ctx, call_next):
     """Middleware: count and limit tool calls. Connecting and listing tools are free."""
     if ctx.method != "tools/call":
         return await call_next(ctx)
-    name = (ctx.params or {}).get("name")
-    known = {tool.name for tool in await mcp_server.mcp.list_tools()}
+    key_id, name = ctx.request.scope[KEY_ID], (ctx.params or {}).get("name")
+    if name not in [tool.name for tool in await mcp_server.mcp.list_tools()]:
+        name = "unknown"  # the record never holds what a user wrote
     try:
-        call = await _ask(
-            keys, access.start_call, ctx.request.scope[KEY_ID], name if name in known else "unknown"
-        )
+        call = await _ask(keys, access.start_call, key_id, name)
     except psycopg.Error:
         return mcp_server.refusal("The service is not available now. Try again later.")
     if isinstance(call, access.Refused):
         return mcp_server.refusal(call.message)
     started, chars = time.monotonic(), 0
     try:
-        result = await call_next(ctx)
+        async with _turn(key_id):
+            result = await call_next(ctx)
         if isinstance(result, dict):  # else refused for its arguments
             chars = sum(len(part.get("text", "")) for part in result.get("content", ()))
         return result
+    except TimeoutError:
+        return mcp_server.refusal("The server is busy. Try again in 30 seconds.")
     finally:
         with anyio.CancelScope(shield=True):  # also when the user gives up on the call
             try:
@@ -147,7 +168,7 @@ def serve(port: int) -> None:
         reader_conninfo(),
         kwargs=CONNECT,
         configure=prepare,
-        max_size=mcp_server.MAX_CALLS + 1,  # one for /health
+        max_size=MAX_CALLS + 1,  # one for /health
         **POOL,
     )
     keys = ConnectionPool(
@@ -159,4 +180,11 @@ def serve(port: int) -> None:
     with filings, keys:
         mcp_server.go_public(filings)
         app = build_app(keys)
-        uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, log_level="warning")
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=port,
+            access_log=False,
+            log_level="warning",
+            timeout_graceful_shutdown=10,
+        )

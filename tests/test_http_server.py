@@ -4,6 +4,7 @@ whose session runs on both."""
 import asyncio
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -14,7 +15,7 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
 import test_mcp_server as base
-from ledgerlens import mcp_server
+from ledgerlens import http_server
 
 pytestmark = base.needs_model
 reader, world, raw_dir, gate = base.reader, base.world, base.raw_dir, base.gate
@@ -69,7 +70,7 @@ def test_simultaneous_calls_are_all_answered_over_few_shared_connections(
         (connections,) = owner.execute(
             "SELECT count(*) FROM pg_stat_activity WHERE usename = %s", (reader[0],)
         ).fetchone()
-    assert 1 <= connections <= mcp_server.MAX_CALLS + 1
+    assert 1 <= connections <= http_server.MAX_CALLS + 1
 
 
 def test_a_request_needs_no_session(url, key):
@@ -181,6 +182,41 @@ def test_simultaneous_calls_cannot_pass_the_limit_and_the_answer_says_when_to_re
     assert count == 60
 
 
+def test_one_person_cannot_keep_the_others_waiting(url, env, test_url):
+    heavy, other = base.new_key(env), base.new_key(env)
+    ask = {"url": url, "json": call("list_concepts", company="ACME")}
+    with psycopg.connect(test_url) as owner, ThreadPoolExecutor(50) as threads:
+        owner.execute("LOCK TABLE figures")  # the calls of `heavy` wait for this
+        waiting = [threads.submit(post, key=heavy, **ask) for _ in range(50)]
+        time.sleep(1)
+        started = time.monotonic()
+        answer = post(url, other, json=call("list_filings", company="ACME")).json()["result"]
+        assert not answer.get("isError") and time.monotonic() - started < 2
+        owner.rollback()
+        results = [w.result().json()["result"] for w in waiting]
+    assert not [r for r in results if r.get("isError")]
+
+
+def test_a_tool_name_that_is_not_text_is_counted_and_refused(url, env):
+    key = base.new_key(env, "odd")
+    body = call("x") | {"params": {"name": ["list_companies"], "arguments": {}}}
+    answer = post(url, key, json=body)
+    assert "error" in answer.json() and "Traceback" not in answer.text
+    assert post(url, key, json=call("list_companies")).status_code == 200
+
+
+def test_listeners_which_would_stay_open_are_not_offered(url, key):
+    async def listen():
+        http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {key}"}, timeout=10)
+        async with Client(streamable_http_client(f"{url}/mcp", http_client=http)) as client:
+            async with client.listen(tools_list_changed=True):
+                pass
+
+    with pytest.raises(BaseException) as caught:  # noqa: B017
+        asyncio.run(listen())
+    assert "not found" in repr(caught.value).lower() or "not support" in repr(caught.value).lower()
+
+
 def test_the_daily_limit(url, env):
     key = base.new_key(env, "daily")
     with psycopg.connect(owner_of_keys(env)) as c:
@@ -224,8 +260,10 @@ def test_the_login_that_checks_keys_cannot_touch_filings_or_change_keys(env, gat
             c.execute(statement)
 
     filings = psycopg.conninfo.conninfo_to_dict(env["DATABASE_URL"])["dbname"]
-    for statement in ("SELECT 1 FROM documents", "DELETE FROM documents", "CREATE TABLE t (x int)"):
-        refused(filings, statement)
+    with pytest.raises(psycopg.OperationalError, match="permission denied for database"):
+        psycopg.connect(
+            env["DATABASE_URL"], user=login[0], password=login[1], dbname=filings
+        )
     for statement in (
         "INSERT INTO keys (name, sha256) VALUES ('x', 'y')",
         "UPDATE keys SET revoked_at = NULL",

@@ -57,8 +57,9 @@ def setup_reader(conn: psycopg.Connection, role: str, password: str) -> None:
         "ALTER ROLE {role} SET default_transaction_read_only = on",
         f"ALTER ROLE {{role}} SET statement_timeout = {STATEMENT_TIMEOUT_MS}",
         "GRANT CONNECT ON DATABASE {database} TO {role}",
-        # Everyone may create temporary tables by default; no one but the owner needs to.
-        "REVOKE TEMPORARY ON DATABASE {database} FROM PUBLIC",
+        # By default every login may connect and create temporary tables: only the owner and the
+        # reader need the filings.
+        "REVOKE CONNECT, TEMPORARY ON DATABASE {database} FROM PUBLIC",
         "GRANT USAGE ON SCHEMA public TO {role}",
         "REVOKE CREATE ON SCHEMA public FROM {role}",
         "REVOKE CREATE ON DATABASE {database} FROM {role}",
