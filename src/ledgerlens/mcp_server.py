@@ -1462,8 +1462,10 @@ def open_source(
             "b.kind, b.section, b.page, "
             "b.anchor, b.text, d.doc_type, d.title, d.url, d.published_at, d.period_end, "
             "d.status, d.fetched_at, d.sha256, d.content_type, d.storage_path, "
-            "(SELECT string_agg(i.value, ',') FROM entity_identifiers i "
-            " WHERE i.entity_id = d.entity_id AND i.scheme = 'ticker') AS ticker, e.name "
+            # Every watched company the document is filed under.
+            "(SELECT string_agg(i.value, ',' ORDER BY i.value) FROM entity_identifiers i "
+            " WHERE i.scheme = 'ticker' AND i.entity_id IN "
+            " (SELECT entity_id FROM documents WHERE ref = d.ref)) AS ticker, e.name "
             "FROM blocks b JOIN documents d ON d.id = b.document_id "
             "JOIN entities e ON e.id = d.entity_id "
             f"WHERE {where} ORDER BY d.id LIMIT 1",

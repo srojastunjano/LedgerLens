@@ -351,6 +351,15 @@ def test_redo_keeps_the_public_code_of_every_block(conn, env):
     assert not ids & set(conn.execute("SELECT id FROM blocks"))  # the row ids are new
 
 
+def test_paragraphs_of_one_element_get_different_codes(conn, env):
+    env(b"<html><body><p>First paragraph.<br><br>Second paragraph.</p></body></html>", "8-K")
+    counts, failures = process_pending(conn)
+    assert failures == {}
+    rows = conn.execute("SELECT anchor, ref, text FROM blocks ORDER BY seq").fetchall()
+    assert [text for *_, text in rows] == ["First paragraph.", "Second paragraph."]
+    assert rows[0][0] == rows[1][0] and rows[0][1] != rows[1][1]
+
+
 def test_redo_keeps_resolved_quarantine_and_replaces_open_rows(conn, env, monkeypatch):
     doc = env(MINI_10Q)
     fake_reader(

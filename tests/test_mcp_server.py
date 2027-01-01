@@ -821,8 +821,12 @@ def test_a_person_filter_still_shows_every_owner_of_the_row(session):
 
 def test_every_tool_gives_a_lasting_code_that_opens_its_block(session, world):
     sources = [
-        *(f["source"] for f in session.call("get_figures", company="ACME", concept="Rev")["figures"]),
-        *(t["source"] for t in session.call("get_insider_trades", company="ACME")["trades"]),
+        item["source"]
+        for out in (
+            session.call("get_figures", company="ACME", concept="Rev")["figures"],
+            session.call("get_insider_trades", company="ACME")["trades"],
+        )
+        for item in out
     ]
     sources += [session.call("open_source", block_id=world["b24"][2])["context_before"][0]]
     if HAS_MODEL:
