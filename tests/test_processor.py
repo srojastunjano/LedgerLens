@@ -338,6 +338,28 @@ def test_redo_replaces_a_document_and_gives_the_same_counts(conn, env):
     assert not old_ids & {i for (i,) in conn.execute("SELECT id FROM blocks")}
 
 
+def test_redo_keeps_the_public_code_of_every_block(conn, env):
+    env(MINI_10Q)
+    process_pending(conn)
+    codes = (
+        "SELECT d.ref || '-' || b.ref, b.text "
+        "FROM blocks b JOIN documents d ON d.id = b.document_id"
+    )
+    before, ids = set(conn.execute(codes)), set(conn.execute("SELECT id FROM blocks"))
+    process_pending(conn, redo=True)
+    assert before and set(conn.execute(codes)) == before
+    assert not ids & set(conn.execute("SELECT id FROM blocks"))  # the row ids are new
+
+
+def test_paragraphs_of_one_element_get_different_codes(conn, env):
+    env(b"<html><body><p>First paragraph.<br><br>Second paragraph.</p></body></html>", "8-K")
+    counts, failures = process_pending(conn)
+    assert failures == {}
+    rows = conn.execute("SELECT anchor, ref, text FROM blocks ORDER BY seq").fetchall()
+    assert [text for *_, text in rows] == ["First paragraph.", "Second paragraph."]
+    assert rows[0][0] == rows[1][0] and rows[0][1] != rows[1][1]
+
+
 def test_redo_keeps_resolved_quarantine_and_replaces_open_rows(conn, env, monkeypatch):
     doc = env(MINI_10Q)
     fake_reader(
@@ -827,8 +849,8 @@ def facts(conn):
         seq = one(conn, "SELECT count(*) FROM blocks WHERE document_id = %s", docs[doc])
         block_id = conn.execute(
             "INSERT INTO blocks (document_id, seq, kind, anchor, text) "
-            "VALUES (%s, %s, 'fact', '#f', 't') RETURNING id",
-            (docs[doc], seq),
+            "VALUES (%s, %s, 'fact', %s, 't') RETURNING id",
+            (docs[doc], seq, f"#f{seq}"),
         ).fetchone()[0]
         conn.execute(
             "INSERT INTO figures (entity_id, block_id, concept, value, unit, period_start, "

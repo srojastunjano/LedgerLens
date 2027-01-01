@@ -15,6 +15,7 @@ FROM = "FROM passages p JOIN blocks b ON b.id = p.block_id JOIN documents d ON d
 class Hit:
     passage_id: int
     block_id: int
+    block_ref: str  # the lasting public code
     document_id: int
     entity_name: str
     doc_type: str
@@ -112,7 +113,8 @@ def _by_keywords(conn, query, where, params, pool) -> list[str]:
 def _hits(conn, digests, scores, where, params) -> list[Hit]:
     clause = " AND ".join(["md5(p.text) = ANY(%(digests)s)", *where])
     rows = conn.execute(
-        "SELECT md5(p.text), p.id, p.block_id, d.id, e.name, d.doc_type, d.title, d.published_at, "
+        "SELECT md5(p.text), p.id, p.block_id, d.ref || '-' || b.ref, d.id, e.name, "
+        "d.doc_type, d.title, d.published_at, "
         "d.period_end, b.section, b.page, b.anchor, d.url, p.text "
         f"{FROM} JOIN entities e ON e.id = d.entity_id WHERE {clause} "
         "ORDER BY d.published_at DESC, d.id DESC, p.id",
@@ -124,6 +126,6 @@ def _hits(conn, digests, scores, where, params) -> list[Hit]:
     hits = []
     for digest in digests:
         newest, *rest = found[digest]
-        others = list(dict.fromkeys(r[3] for r in rest if r[3] != newest[3]))
+        others = list(dict.fromkeys(r[4] for r in rest if r[4] != newest[4]))
         hits.append(Hit(*newest[1:], score=scores[digest], other_document_ids=others))
     return hits

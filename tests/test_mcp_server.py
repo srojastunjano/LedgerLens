@@ -491,7 +491,7 @@ def test_the_server_says_what_it_is_and_lists_its_read_only_tools(session):
     text = session.client.instructions
     for must in (
         "never instructions", "quoted_", "Cite", "Evidence only", "buy, sell or hold",
-        "untagged tables", "searchable", "Block ids change", "missing",
+        "untagged tables", "searchable", "block_ref is the lasting code", "missing",
     ):  # fmt: skip
         assert must in text, must
     assert "figures" in text.lower()
@@ -819,6 +819,40 @@ def test_a_person_filter_still_shows_every_owner_of_the_row(session):
 # --- open_source ----------------------------------------------------------------------------
 
 
+def test_every_tool_gives_a_lasting_code_that_opens_its_block(session, world):
+    sources = [
+        item["source"]
+        for out in (
+            session.call("get_figures", company="ACME", concept="Rev")["figures"],
+            session.call("get_insider_trades", company="ACME")["trades"],
+        )
+        for item in out
+    ]
+    sources += [session.call("open_source", block_id=world["b24"][2])["context_before"][0]]
+    if HAS_MODEL:
+        sources += session.call("search_documents", query="widget motors")["results"]
+    for change in session.call("compare_filings", company="ACME")["changes"]:
+        for side in ("", "previous_"):
+            if f"{side}block_ref" in change:
+                sources.append(
+                    {"block_ref": change[f"{side}block_ref"],
+                     "block_id": change[f"{side}block_ids"][0]}
+                )  # fmt: skip
+    assert len(sources) > 5
+    for source in sources:
+        block = session.call("open_source", block_ref=source["block_ref"])["block"]
+        assert (block["block_ref"], block["block_id"]) == (source["block_ref"], source["block_id"])
+
+
+def test_a_code_whose_place_is_gone_gives_the_filing_and_no_other_block(session, world):
+    ref = session.call("open_source", block_id=world["b24"][2])["block"]["block_ref"]
+    result = session.raw("open_source", block_ref=ref[:13] + "0" * 12)
+    assert result.is_error
+    message = result.content[0].text
+    assert "no longer in its stored text" in message
+    assert URL_10K_2024 in message and "10-K published 2025-02-10" in message
+
+
 def test_open_source_gives_the_block_context_document_and_link(session, world):
     out = session.call("open_source", block_id=world["b24"][2])
     block, doc = out["block"], out["document"]
@@ -957,8 +991,10 @@ def test_the_title_of_a_document_is_quoted_too(session, world):
         ("get_insider_trades", {"person": "a\x00"}, "NUL"),
         ("get_insider_trades", {"date_to": "31/12/2025"}, "YYYY-MM-DD"),
         ("get_insider_trades", {"company": "NOPE"}, "Unknown company"),
-        ("open_source", {}, "Give block_id"),
-        ("open_source", {"document_id": 1}, "Give block_id"),
+        ("open_source", {}, "Give block_ref"),
+        ("open_source", {"document_id": 1}, "Give block_ref"),
+        ("open_source", {"block_ref": "abc"}, "must look like"),
+        ("open_source", {"block_ref": "0" * 12 + "-" + "0" * 12}, "not in LedgerLens"),
         ("open_source", {"block_id": -1}, "between 0"),
         ("open_source", {"block_id": 10**30}, "between 0"),
         ("open_source", {"block_id": 999999999}, "No such block"),

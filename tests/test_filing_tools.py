@@ -1103,7 +1103,7 @@ def test_no_transaction_is_open_while_the_comparison_is_computed(
     change = mcp_server._change
 
     def watching_change(*args, **kwargs):  # the edits of a change are part of the budget too
-        budgets.append(args[1])
+        budgets.append(args[2])
         return change(*args, **kwargs)
 
     monkeypatch.setattr(mcp_server, "_change", watching_change)

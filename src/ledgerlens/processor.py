@@ -1,6 +1,8 @@
 import hashlib
 import json
+from collections import defaultdict
 from dataclasses import fields
+from itertools import count
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -201,12 +203,13 @@ def _clear(conn: psycopg.Connection, doc_id: int) -> None:
 
 
 def _store(conn, doc_id, entity_id, parsed, figures, trades, flags) -> None:
+    nth = defaultdict(lambda: count(1))  # blocks of one element share its anchor: number them
     _insert(
         conn,
         "blocks",
         [
             {k: Jsonb(v) if k == "table_data" and v is not None else v for k, v in vars(b).items()}
-            | {"document_id": doc_id}
+            | {"document_id": doc_id, "anchor_n": next(nth[b.anchor])}
             for b in parsed.blocks
         ],
     )

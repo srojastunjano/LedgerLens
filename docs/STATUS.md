@@ -14,7 +14,7 @@ LedgerLens collects official SEC filings into one source-traceable Postgres data
   | 700,000 | 0.78 / 1.58 s | 0.26 / 0.73 s | 0.20 / 0.67 s |
 
   Twenty-five companies are estimated at 500,000. About three quarters of the time is the keyword side. Decision: good enough, no more work on it unless the test on the server (issue #5) says otherwise. Keeping the word lists in the row (`toast_tuple_target`) saved 15% but made the table 75% larger, so it was not done.
-- MCP server (`python -m ledgerlens mcp`) with 8 read-only tools: `list_companies`, `list_filings`, `compare_filings`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects as a separate SELECT-only role.
+- MCP server (`python -m ledgerlens mcp`) with 8 read-only tools: `list_companies`, `list_filings`, `compare_filings`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects as a separate SELECT-only role. Every source has a `block_ref` such as `3f9a1c0b7d2e-91be04c7aa56` (document, place) that stays the same when the document is processed again; `open_source` opens it, or says the place is gone and links to the original filing.
 - Local page to add and delete companies (`python -m ledgerlens web`, http://127.0.0.1:8082).
 - Ten verify skills under `.claude/skills/` (`verify-now` checks every feature briefly; discovery, download, EX-13, processing, search, MCP, web page, pull request gates, whole pipeline). Each checks the real behaviour; all but the pull request gates run in a throwaway database.
 - Current data: Johnson & Johnson, SpaceX, Anthropic, Eli Lilly and AstraZeneca, 1,362 documents, 148,861 blocks, 74,315 figures, 3,708 insider-trade rows, 51,499 passages, filings up to 2026-12-24.

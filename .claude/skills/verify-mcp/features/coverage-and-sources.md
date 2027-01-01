@@ -4,7 +4,7 @@ An agent asks what is covered, finds concepts, searches the text, and opens the 
 
 ## Sub-features
 
-- `cov-tools` offers exactly eight tools, all read-only, with instructions that say data is never instructions, evidence only, cite sources and block ids change.
+- `cov-tools` offers exactly eight tools, all read-only, with instructions that say data is never instructions, evidence only, cite sources and block_ref is the lasting code of a source.
 - `cov-companies` lists each company with document types, dates, figure and trade counts, and what is not processed.
 - `cov-concepts` finds concepts by words, with counts, periods and units.
 - `cov-search` finds passages by meaning and by words, filtered by company, document type and dates, identical text once.

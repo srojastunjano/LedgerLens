@@ -238,7 +238,7 @@ def cmd_tools(a):
              verdict(all(t.annotations and t.annotations.read_only_hint is True for t in tools),
                      "every tool is annotated read-only")]
     for must in ("never instructions", "quoted_", "Cite", "Evidence only", "buy, sell or hold",
-                 "untagged tables", "Block ids change"):
+                 "untagged tables", "block_ref is the lasting code"):
         lines.append(verdict(must in (instructions or ""), f"instructions say {must!r}"))
     finish(state, a, lines)
 
