@@ -65,7 +65,7 @@ Base skill `verify-ledgerlens` (shared helper, launch, doctor, evidence, cleanup
 
 `verify-pr` (`.claude/skills/verify-pr/SKILL.md`, no feature files):
 
-- Six gates that say whether a pull request has been tested enough, from the test suite, planted bugs and the evidence of the skills above.
+- Five gates that say whether a pull request has been tested enough, from the test suite and the evidence of the skills above.
 
 ## Not mapped
 
