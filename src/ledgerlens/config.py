@@ -38,6 +38,11 @@ class Settings:
         return os.environ.get("LEDGERLENS_GATE_PASSWORD") or None
 
     @property
+    def domain(self) -> str | None:
+        """The public name of the server over HTTP."""
+        return os.environ.get("LEDGERLENS_DOMAIN") or None
+
+    @property
     def sec_user_agent(self) -> str:
         value = os.environ.get("SEC_USER_AGENT")
         if not value:

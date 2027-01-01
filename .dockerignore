@@ -1,0 +1,7 @@
+*
+!pyproject.toml
+!src
+!deploy/constraints.txt
+!deploy/loader.sh
+**/__pycache__
+**/*.egg-info

@@ -6,7 +6,7 @@ import psycopg
 
 from ledgerlens import access, watchlist
 from ledgerlens.config import settings
-from ledgerlens.db import connect
+from ledgerlens.db import connect, migrate
 from ledgerlens.downloader import download_pending, repair, retry_failed
 from ledgerlens.edgar.client import EdgarClient
 from ledgerlens.edgar.finder import Blocked, describe
@@ -136,7 +136,9 @@ def _main(argv: list[str] | None) -> int:
     key_actions.add_parser("list", help="names, dates and calls; never the keys")
     for action, text in (("create", "make a key; it is shown once"), ("revoke", "stop a key")):
         key_actions.add_parser(action, help=text).add_argument("name")
-    http = commands.add_parser("serve", help="run the MCP server over HTTP on this machine")
+    commands.add_parser("setup", help="migrate, setup-reader and setup-access, for the server")
+    http = commands.add_parser("serve", help="run the MCP server over HTTP")
+    http.add_argument("--host", default="127.0.0.1", help="default: this machine only")
     http.add_argument("--port", type=int, default=8000)
     commands.add_parser("web", help="run the local page to add companies (127.0.0.1:8082)")
 
@@ -150,11 +152,14 @@ def _main(argv: list[str] | None) -> int:
             else:
                 from ledgerlens.http_server import serve as serve_http
 
-                serve_http(args.port)
+                serve_http(args.host, args.port)
         except (ReaderError, access.AccessError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         return 0
+    if args.command == "setup":
+        migrate()
+        return _main(["setup-reader"]) or _main(["setup-access"])
     if args.command in ("setup-access", "keys"):
         try:
             return _access(args)

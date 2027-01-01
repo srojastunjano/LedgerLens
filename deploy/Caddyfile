@@ -1,0 +1,11 @@
+# The only part of the server that the internet can reach. Caddy gets the certificate by itself.
+{$LEDGERLENS_DOMAIN} {
+	@public path /mcp /health
+	handle @public {
+		request_body {
+			max_size 100KB
+		}
+		reverse_proxy mcp:8000
+	}
+	respond 404
+}

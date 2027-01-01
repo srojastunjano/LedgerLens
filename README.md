@@ -125,6 +125,23 @@ python -m ledgerlens keys list
 python -m ledgerlens keys revoke NAME    # stops working on the next request
 ```
 
+The whole server in containers (Caddy for HTTPS, the MCP server, a loader that collects new filings daily, and Postgres) is in `deploy/`. Copy `deploy/env.example` to `deploy/.env`, fill it in, and run in that folder:
+
+```
+docker compose up -d --build                     # the first start
+docker compose run --rm admin keys create NAME   # the commands about keys
+docker compose exec loader python -m ledgerlens watch add JNJ && docker compose restart loader   # add a company and load it now
+```
+
+To update to new code, prepare the database before the running server is replaced, so that a failure leaves it as it is:
+
+```
+docker compose build && docker compose stop loader && docker compose run --rm admin \
+    && docker compose up -d && docker compose restart caddy && docker image prune -f
+```
+
+Only Caddy's ports are open, and it passes on only `/mcp` and `/health`. Filings, originals and keys are in volumes that survive restarts and updates (`docker compose down -v` deletes them). On the owner's Mac with the real data (76,262 passages) the containers used about 420 MB idle and 450 MB after searching, besides the files the system keeps in memory.
+
  `/health` says `ok` when the data can be read.
 
 Tools: `list_companies` (coverage), `list_filings` (what was filed, newest first; one entry per filing with its exhibits), `compare_filings` (paragraphs and headings added, removed or reworded between a report and the previous one of its type, with the blocks of both; text that only moved, page footers and tables are not reported), `search_documents`, `list_concepts`, `get_figures` (current value, plus the original and restated values with their own sources), `get_insider_trades` (a row reported by several owners is shown and totalled once), `open_source` (a block with context, document details and a link into the original; the link includes `#:~:text=` only when it was checked against the stored original file). Text taken from documents comes back in fields named `quoted_*` and the server tells the agent to treat it as data, never as instructions. Responses are capped (about 40,000 characters; limits of 20 to 100 items); a cut response says `truncated` and how to narrow the query. The embedding model loads on the first search, from the local cache, with no network.

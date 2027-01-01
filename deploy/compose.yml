@@ -1,0 +1,99 @@
+# The whole server. From this folder: docker compose up -d --build
+# Only Caddy is reachable from outside. The page to add and delete companies (web.py) is not here.
+name: ledgerlens
+
+x-logs: &logs {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+x-app: &app
+  logging: *logs
+  image: ledgerlens
+  build: ..
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-owner: &owner
+  DATABASE_URL: postgresql://ledgerlens:${POSTGRES_PASSWORD:?}@db:5432/ledgerlens
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.1-pg17
+    logging: *logs
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ledgerlens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ledgerlens
+    shm_size: 256mb # searches that run in parallel share memory; the default 64 MB can run out
+    volumes: ["db:/var/lib/postgresql/data"]
+    networks: [data]
+    healthcheck: # over TCP: during the first start the database answers only on its socket
+      test: pg_isready -h 127.0.0.1 -U ledgerlens -d ledgerlens
+      interval: 5s
+      retries: 30
+
+  # The owner's commands. Prepares the database at every start, and runs the rest by hand:
+  # docker compose run --rm admin keys create NAME
+  admin:
+    <<: *app
+    restart: "no"
+    command: setup
+    environment:
+      <<: *owner
+      LEDGERLENS_READER_PASSWORD: ${LEDGERLENS_READER_PASSWORD:?}
+      LEDGERLENS_GATE_PASSWORD: ${LEDGERLENS_GATE_PASSWORD:?}
+    volumes: ["originals:/app/data/raw:ro"]
+    networks: [data]
+    depends_on:
+      db: {condition: service_healthy}
+
+  mcp: # never gets the owner's password
+    <<: *app
+    command: serve --host 0.0.0.0
+    environment:
+      DATABASE_URL: postgresql://db:5432/ledgerlens
+      LEDGERLENS_READER_PASSWORD: ${LEDGERLENS_READER_PASSWORD:?}
+      LEDGERLENS_GATE_PASSWORD: ${LEDGERLENS_GATE_PASSWORD:?}
+      LEDGERLENS_DOMAIN: ${LEDGERLENS_DOMAIN:?}
+    volumes: ["originals:/app/data/raw:ro"]
+    networks: [data, web]
+    depends_on:
+      admin: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 20s
+      start_period: 60s
+
+  loader:
+    <<: *app
+    entrypoint: ["sh", "/app/loader.sh"]
+    init: true # so that it stops at once when asked to
+    environment:
+      <<: *owner
+      SEC_USER_AGENT: ${SEC_USER_AGENT:?}
+    volumes: ["originals:/app/data/raw"]
+    networks: [data, outside]
+    depends_on:
+      admin: {condition: service_completed_successfully}
+
+  caddy:
+    image: caddy:2.10-alpine
+    logging: *logs
+    restart: unless-stopped
+    environment:
+      LEDGERLENS_DOMAIN: ${LEDGERLENS_DOMAIN:?}
+    ports: ["80:80", "443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
+    networks: [web, outside]
+    depends_on: [mcp]
+
+networks:
+  data: {internal: true}
+  web: {internal: true}
+  outside:
+
+volumes:
+  db:
+  originals:
+  certificates:

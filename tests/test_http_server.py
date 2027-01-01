@@ -287,3 +287,17 @@ def test_the_server_does_not_start_without_its_database_of_keys(env):
     assert done.returncode == 2 and "setup-access" in done.stderr and "wrong" not in done.stderr
     done = base.run_cli(["serve"], env | {"LEDGERLENS_GATE_PASSWORD": ""})
     assert done.returncode == 2 and "Traceback" not in done.stderr
+
+
+def test_setup_prepares_everything_and_keeps_the_keys(env, url):
+    key = base.new_key(env)
+    done = base.run_cli(["setup"], env)
+    assert done.returncode == 0, done.stderr
+    assert post(url, key, json=call("list_companies")).status_code == 200
+
+
+def test_the_server_answers_to_its_public_name(env, key):
+    with base.http_server(env | {"LEDGERLENS_DOMAIN": "data.example"}) as url:
+        ask = {"key": key, "json": call("list_companies")}
+        assert post(url, headers={"Host": "data.example"}, **ask).status_code == 200
+        assert post(url, headers={"Host": "other.example"}, **ask).status_code == 421

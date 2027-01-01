@@ -31,6 +31,7 @@ CHECKS = {
     "command search": cli("search", "ransom", "--limit", "1", expect="10k-2024.htm#risk-cyber"),
     "command setup-reader": ["ll", "reader-setup"],
     "command mcp": ["mc", "tools"],
+    "command setup": ["pytest", "tests/test_http_server.py", "-k", "setup"],
     "command setup-access": ["pytest", "tests/test_http_server.py", "-k", "key or login"],
     "command keys": ["pytest", "tests/test_http_server.py", "-k", "key or limit"],
     "command serve": ["pytest", "tests/test_http_server.py"],
