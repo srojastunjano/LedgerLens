@@ -5,7 +5,15 @@ LedgerLens collects official SEC filings into one source-traceable Postgres data
 ## What works
 
 - Watchlist (`watch add/list/remove`), discovery of new filings, download of originals with sha256, reading of HTML/inline XBRL filings and Form 4 into blocks, figures and insider trades, validation with quarantine, indexing into passages, hybrid search (meaning plus keywords).
-- Search: the meaning side is always an exact scan, never the HNSW index (it missed about 30% of the best results on real questions). About 45 ms on the current data.
+- Search: the meaning side is always an exact scan, with no approximate index (one missed about 30% of the best results on real questions). Median and 90th percentile times on the owner's Mac, 54 questions, Postgres with 2 CPUs:
+
+  | Passages | All companies | One large company | One small company |
+  | --- | --- | --- | --- |
+  | 76,262 (real) | 0.09 / 0.15 s | 0.08 / 0.11 s | 0.05 / 0.07 s |
+  | 300,000 | 0.34 / 0.57 s | 0.14 / 0.23 s | 0.10 / 0.17 s |
+  | 700,000 | 0.78 / 1.58 s | 0.26 / 0.73 s | 0.20 / 0.67 s |
+
+  Twenty-five companies are estimated at 500,000. About three quarters of the time is the keyword side. Decision: good enough, no more work on it unless the test on the server (issue #5) says otherwise. Keeping the word lists in the row (`toast_tuple_target`) saved 15% but made the table 75% larger, so it was not done.
 - MCP server (`python -m ledgerlens mcp`) with 8 read-only tools: `list_companies`, `list_filings`, `compare_filings`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects as a separate SELECT-only role.
 - Local page to add and delete companies (`python -m ledgerlens web`, http://127.0.0.1:8082).
 - Ten verify skills under `.claude/skills/` (`verify-now` checks every feature briefly; discovery, download, EX-13, processing, search, MCP, web page, pull request gates, whole pipeline). Each checks the real behaviour; all but the pull request gates run in a throwaway database.
@@ -25,7 +33,7 @@ LedgerLens collects official SEC filings into one source-traceable Postgres data
 
 ## Next steps, in order
 
-a. Finish search for 25 companies. Planned migration 0008: drop the HNSW index, store the vector inline (`SET STORAGE PLAIN`) and rewrite the table; try `CLUSTER`, because `VACUUM FULL` cannot run inside a transaction. Then measure at 300k and 700k passages. The keyword part is the suspected bottleneck (about 90 ms median at 100k passages). Do not add companies before this.
+a. Done: search for 25 companies (migration 0008, times above).
 b. Router and AI extraction with Kimi (Moonshot). First build a small hand-checked test set to measure accuracy and cost. The key is `API_KEY` in `.env`.
 c. Scheduled checking and SMS alerts (needs a Twilio account and phone number).
 d. US funds.
