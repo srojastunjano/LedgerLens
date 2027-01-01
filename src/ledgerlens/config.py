@@ -30,6 +30,14 @@ class Settings:
         return os.environ.get("LEDGERLENS_READER_PASSWORD") or None
 
     @property
+    def gate_role(self) -> str:
+        return os.environ.get("LEDGERLENS_GATE_ROLE") or "ledgerlens_gate"
+
+    @property
+    def gate_password(self) -> str | None:
+        return os.environ.get("LEDGERLENS_GATE_PASSWORD") or None
+
+    @property
     def sec_user_agent(self) -> str:
         value = os.environ.get("SEC_USER_AGENT")
         if not value:

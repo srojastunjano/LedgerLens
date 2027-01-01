@@ -116,6 +116,15 @@ claude mcp add ledgerlens -- /path/to/LedgerLens/.venv/bin/python -m ledgerlens 
 codex mcp add ledgerlens -- /path/to/LedgerLens/.venv/bin/python -m ledgerlens mcp
 ```
 
-The same tools over HTTP: `python -m ledgerlens serve [--port 8000]` answers at `http://127.0.0.1:8000/mcp`, on this machine only (it must not be reachable from the internet until it asks for keys). No sessions; the database connections are shared and at most 4 tools run at once. `/health` says `ok` when the data can be read.
+The same tools over HTTP: `python -m ledgerlens serve [--port 8000]` answers at `http://127.0.0.1:8000/mcp`, on this machine only. No sessions; the database connections are shared and at most 4 tools run at once. Every request needs a key, sent as `Authorization: Bearer <key>`; each key may make 60 tool calls a minute and 2,000 a day. Keys and the record of use (key, tool, time, duration, length of the answer; never the question) live in their own database, which the login that checks them can read without having any right on the filings.
+
+```
+python -m ledgerlens setup-access        # once, after setting LEDGERLENS_GATE_PASSWORD in .env
+python -m ledgerlens keys create NAME    # shows the key, only this time
+python -m ledgerlens keys list
+python -m ledgerlens keys revoke NAME    # stops working on the next request
+```
+
+ `/health` says `ok` when the data can be read.
 
 Tools: `list_companies` (coverage), `list_filings` (what was filed, newest first; one entry per filing with its exhibits), `compare_filings` (paragraphs and headings added, removed or reworded between a report and the previous one of its type, with the blocks of both; text that only moved, page footers and tables are not reported), `search_documents`, `list_concepts`, `get_figures` (current value, plus the original and restated values with their own sources), `get_insider_trades` (a row reported by several owners is shown and totalled once), `open_source` (a block with context, document details and a link into the original; the link includes `#:~:text=` only when it was checked against the stored original file). Text taken from documents comes back in fields named `quoted_*` and the server tells the agent to treat it as data, never as instructions. Responses are capped (about 40,000 characters; limits of 20 to 100 items); a cut response says `truncated` and how to narrow the query. The embedding model loads on the first search, from the local cache, with no network.

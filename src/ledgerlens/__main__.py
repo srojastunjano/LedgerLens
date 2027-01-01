@@ -2,8 +2,9 @@ import argparse
 import sys
 
 import httpx
+import psycopg
 
-from ledgerlens import watchlist
+from ledgerlens import access, watchlist
 from ledgerlens.config import settings
 from ledgerlens.db import connect
 from ledgerlens.downloader import download_pending, repair, retry_failed
@@ -41,6 +42,33 @@ def _client() -> EdgarClient:
         return EdgarClient()
     except RuntimeError as e:  # SEC_USER_AGENT is not set
         raise _NoUserAgent(str(e)) from None
+
+
+def _access(args) -> int:
+    if args.command == "setup-access":
+        with connect() as conn:
+            access.setup(conn)
+        print("the database of keys is ready")
+        return 0
+    try:
+        conn = psycopg.connect(access.owner_conninfo())
+    except psycopg.OperationalError:
+        raise access.AccessError("no database of keys: run `setup-access` first") from None
+    with conn:
+        if args.action == "create":
+            key = access.create_key(conn, args.name)
+            conn.commit()
+            print(f"Key of {args.name.strip()}, shown only now:\n{key}")
+        elif args.action == "revoke":
+            access.revoke_key(conn, args.name)
+            print(f"the key of {args.name.strip()} no longer works")
+        else:
+            for name, created, revoked, calls, last in access.list_keys(conn):
+                state = f"revoked {revoked:%Y-%m-%d}" if revoked else "active"
+                used = f"{last:%Y-%m-%d %H:%M}" if last else "never"
+                print(f"{name}: {state}, created {created:%Y-%m-%d}, {calls} calls in the last "
+                      f"24 hours, last used {used}")  # fmt: skip
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -98,6 +126,16 @@ def _main(argv: list[str] | None) -> int:
         "LEDGERLENS_READER_PASSWORD) and give it SELECT; safe to repeat",
     )
     commands.add_parser("mcp", help="run the read-only MCP server on stdio")
+    commands.add_parser(
+        "setup-access",
+        help="create the database of keys and usage, and the login that checks them (password "
+        "from LEDGERLENS_GATE_PASSWORD); safe to repeat",
+    )
+    keys = commands.add_parser("keys", help="the keys of people who connect over HTTP")
+    key_actions = keys.add_subparsers(dest="action", required=True)
+    key_actions.add_parser("list", help="names, dates and calls; never the keys")
+    for action, text in (("create", "make a key; it is shown once"), ("revoke", "stop a key")):
+        key_actions.add_parser(action, help=text).add_argument("name")
     http = commands.add_parser("serve", help="run the MCP server over HTTP on this machine")
     http.add_argument("--port", type=int, default=8000)
     commands.add_parser("web", help="run the local page to add companies (127.0.0.1:8082)")
@@ -113,10 +151,16 @@ def _main(argv: list[str] | None) -> int:
                 from ledgerlens.http_server import serve as serve_http
 
                 serve_http(args.port)
-        except ReaderError as e:
+        except (ReaderError, access.AccessError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
         return 0
+    if args.command in ("setup-access", "keys"):
+        try:
+            return _access(args)
+        except access.AccessError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     if args.command == "web":
         from ledgerlens.web import serve as serve_web
 

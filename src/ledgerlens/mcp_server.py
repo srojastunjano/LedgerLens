@@ -32,8 +32,6 @@ from ledgerlens.search import search
 log = logging.getLogger("ledgerlens.mcp")
 
 MAX_RESPONSE_CHARS = 40_000  # a response is cut to fit, and says so
-MAX_CALLS = 4  # tools running at once; the others wait
-MAX_WAIT = 20  # seconds a call waits for its turn
 MAX_QUERY_CHARS = 500
 MAX_ID = 2**63 - 1
 SEARCH_TEXT_CHARS = 1_500
@@ -116,6 +114,11 @@ CODES = {  # SEC Form 4 transaction codes
 
 
 
+def refusal(message: str) -> CallToolResult:
+    """The answer to a call that is refused before the tool runs."""
+    return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
+
+
 async def _strict_arguments(ctx, call_next):
     """Middleware: a tool call with an argument the tool does not have is refused (the SDK
     would drop it silently, and `compny="KSTR"` would search every company), and the listed
@@ -132,7 +135,7 @@ async def _strict_arguments(ctx, call_next):
                 f"{', '.join(map(repr, unknown[:5]))}. "
                 f"Valid arguments: {', '.join(valid) or 'none'}."
             )
-            return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
+            return refusal(message)
     result = await call_next(ctx)
     if ctx.method == "tools/list" and isinstance(result, dict):  # already in wire form
         for tool in result["tools"]:
@@ -143,10 +146,14 @@ async def _strict_arguments(ctx, call_next):
     return result
 
 
-mcp = MCPServer("ledgerlens", instructions=INSTRUCTIONS, middleware=[_strict_arguments])
+mcp = MCPServer(
+    "ledgerlens",
+    instructions=INSTRUCTIONS,
+    middleware=[_strict_arguments],
+    subscriptions=False,  # the tools never change while it runs; a listener would stay open forever
+)
 _tool = functools.partial(mcp.tool, annotations=READ_ONLY, structured_output=False)
 _search_lock = threading.Lock()
-_turns = threading.BoundedSemaphore(MAX_CALLS)
 _pool = None  # shared connections, when the server is public
 
 
@@ -195,8 +202,6 @@ def _guard(fn):
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        if not _turns.acquire(timeout=MAX_WAIT):
-            raise ToolError("The server is busy. Try again in 30 seconds.")
         try:
             return _dump(fn(*args, **kwargs))
         except ToolError:
@@ -219,8 +224,6 @@ def _guard(fn):
         except Exception:
             log.exception("error in %s", fn.__name__)
             raise ToolError("The server failed on this request. Try another one.") from None
-        finally:
-            _turns.release()
 
     wrapper.__annotations__["return"] = str
     return wrapper
