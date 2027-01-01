@@ -17,6 +17,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, PlainTextResponse
 
 from ledgerlens import access, mcp_server
+from ledgerlens.config import settings
 from ledgerlens.embedding import get_embedder
 from ledgerlens.reader_role import CONNECT, connect_reader, prepare, reader_conninfo
 
@@ -152,8 +153,8 @@ async def _health(request) -> PlainTextResponse:
     return PlainTextResponse("ok")
 
 
-def serve(port: int) -> None:
-    """Run on this machine only. Fails before serving if a login is unusable."""
+def serve(host: str, port: int) -> None:
+    """Fails before serving if a login is unusable."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message).2000s")  # to stderr
     logging.getLogger("mcp").setLevel(logging.ERROR)  # its warnings repeat what users asked
     connect_reader().close()  # says what is wrong; the pool would only time out
@@ -179,10 +180,10 @@ def serve(port: int) -> None:
     )
     with filings, keys:
         mcp_server.go_public(filings)
-        app = build_app(keys)
+        app = build_app(keys, (*LOCAL, settings.domain) if settings.domain else LOCAL)
         uvicorn.run(
             app,
-            host="127.0.0.1",
+            host=host,
             port=port,
             access_log=False,
             log_level="warning",
