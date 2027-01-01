@@ -1,11 +1,11 @@
 ---
 name: verify-mcp
-description: Verify the LedgerLens MCP server (`python -m ledgerlens mcp`, six read-only tools) by driving it as a real MCP client over stdio from another working directory. In an isolated throwaway database with a throwaway reader role it covers all six tools, restated figures (original and latest), amended and joint-owner insider trades, bad input and limits, document text that contains instructions (returned only in `quoted_*` fields), refusal to start as a superuser, without a password or with a wrong one, and write attempts refused even with read-only mode switched off. A separate strictly read-only check compares the server's answers on the real database with the original files in `data/raw`. Use after changing mcp_server.py, reader_role.py, search.py, the views `current_figures` and `current_insider_trades`, or the `setup-reader` and `mcp` commands.
+description: Verify the LedgerLens MCP server (`python -m ledgerlens mcp`, eight read-only tools) by driving it as a real MCP client over stdio from another working directory. In an isolated throwaway database with a throwaway reader role it covers all eight tools, what was filed and what changed between two reports, restated figures (original and latest), amended and joint-owner insider trades, bad input and limits, document text that contains instructions (returned only in `quoted_*` fields), refusal to start as a superuser, without a password or with a wrong one, and write attempts refused even with read-only mode switched off. Two separate strictly read-only checks compare the server's answers on the real database with the original files in `data/raw` (`mcp_check.py real-check`, and `filings_check.py` for `list_filings` and `compare_filings`). Use after changing mcp_server.py, compare.py, reader_role.py, search.py, the views `current_figures` and `current_insider_trades`, or the `setup-reader` and `mcp` commands.
 ---
 
 # Verify the MCP server
 
-Surface: the stdio MCP server an agent such as Claude Code or Codex starts with `python -m ledgerlens mcp`. Six tools: `list_companies`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects only as a separate login role that can `SELECT` and nothing else, refuses to start when that role is too powerful, and tells the agent to treat text from filings as data. This skill drives the real server with a real MCP client (the project's `mcp` package), started the way an agent starts it: the project's Python, a working directory outside the project, no owner credentials. It uses the shared helper of `verify-ledgerlens` for the throwaway database, the throwaway role, the evidence and the cleanup; read that SKILL.md for the safety rules. Its own helper, `scripts/mcp_check.py`, imports the shared one.
+Surface: the stdio MCP server an agent such as Claude Code or Codex starts with `python -m ledgerlens mcp`. Eight tools: `list_companies`, `list_filings`, `compare_filings`, `search_documents`, `list_concepts`, `get_figures`, `get_insider_trades`, `open_source`. It connects only as a separate login role that can `SELECT` and nothing else, refuses to start when that role is too powerful, and tells the agent to treat text from filings as data. This skill drives the real server with a real MCP client (the project's `mcp` package), started the way an agent starts it: the project's Python, a working directory outside the project, no owner credentials. It uses the shared helper of `verify-ledgerlens` for the throwaway database, the throwaway role, the evidence and the cleanup; read that SKILL.md for the safety rules. Its own helper, `scripts/mcp_check.py`, imports the shared one.
 
 Define both helpers in every shell call, from the repo root:
 
@@ -38,11 +38,11 @@ ll doctor
 mc tools --feature setup --step tools
 ```
 
-`ll doctor` must pass, including `app's reader role is the run's throwaway one, not the real one ... password set: yes`. `mc tools` starts the server, lists its tools and instructions and must end `RESULT: PASS` with exactly the six tool names, every tool annotated read-only, and the instructions saying data is never instructions, evidence only, cite sources, and block ids change. A FAIL means do not drive.
+`ll doctor` must pass, including `app's reader role is the run's throwaway one, not the real one ... password set: yes`. `mc tools` starts the server, lists its tools and instructions and must end `RESULT: PASS` with exactly the eight tool names, every tool annotated read-only, and the instructions saying data is never instructions, evidence only, cite sources, and block ids change. A FAIL means do not drive.
 
 ## Drive
 
-Follow the feature files in this order on one run: `features/coverage-and-sources.md`, `features/figures.md`, `features/insider-trades.md`, `features/untrusted-text-and-bad-input.md`, `features/read-only-and-refusals.md`. Then `features/real-data-check.md` (it needs no run). Commands:
+Follow the feature files in this order on one run: `features/coverage-and-sources.md`, `features/figures.md`, `features/insider-trades.md`, `features/untrusted-text-and-bad-input.md`, `features/read-only-and-refusals.md`, `features/filings.md`. Then `features/real-data-check.md` (it needs no run). Commands:
 
 ```
 mc call TOOL --feature F --step S [--args JSON] [--expect PATH==JSON ...] [--error TEXT] [--only-in-quoted TEXT] [--no-text TEXT] [--env KEY=VALUE] [--full]
@@ -62,7 +62,7 @@ Proof standard: the real server, a real client, the action (arguments, answer, e
 
 ## Evidence
 
-`data/verify-evidence/<id>/<feature>/NN-<step>.txt` for each step, `log.jsonl`, `real-before.json`, `real-after.json`, `real-unchanged.txt`; the real-data check writes its own folder `data/verify-evidence/realmcp<timestamp>/`. Nothing records the environment, a password, the database URL or the User-Agent (`reader-setup` evidence says the password was generated and kept out). Run `ll scan data/verify-evidence/<id> data/verify-evidence/realmcp<timestamp> .claude/skills` before reporting.
+`data/verify-evidence/<id>/<feature>/NN-<step>.txt` for each step, `log.jsonl`, `real-before.json`, `real-after.json`, `real-unchanged.txt`; the real-data check writes its own folder `data/verify-evidence/realmcp<timestamp>/`, and `scripts/filings_check.py` (about 5 minutes, see `features/filings.md`) writes `data/verify-evidence/realfilings<timestamp>/`. Nothing records the environment, a password, the database URL or the User-Agent (`reader-setup` evidence says the password was generated and kept out). Run `ll scan data/verify-evidence/<id> data/verify-evidence/realmcp<timestamp> data/verify-evidence/realfilings<timestamp> .claude/skills` before reporting.
 
 ## Cleanup
 
@@ -80,3 +80,4 @@ Run it after every attempt, failed or not. It stops any MCP server process this 
 | `ll seed-corpus`, `ll run`, `ll sql`, `ll trace`, `ll corrupt`, `ll cleanup`, `ll scan` | shared helper, see `verify-ledgerlens` |
 | `mc tools`, `mc call`, `mc refuse`, `mc write-attempts` | drive the isolated run's server |
 | `mc real-check` | strictly read-only comparison with the real database and `data/raw` |
+| `.venv/bin/python .claude/skills/verify-mcp/scripts/filings_check.py` | strictly read-only check of `list_filings` and `compare_filings` on the real reports; ends `RESULT: PASS`; evidence in `realfilings<timestamp>` |

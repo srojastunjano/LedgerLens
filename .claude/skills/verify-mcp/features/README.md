@@ -28,6 +28,7 @@ This is the maintained source for verifying the MCP server. Read this index, the
 - [Insider trades](./insider-trades.md): `get_insider_trades`, joint owners counted once, amended rows, derivative rows, filters, totals, and the source trace of a returned trade.
 - [Untrusted text and bad input](./untrusted-text-and-bad-input.md): instructions inside filings come back only in `quoted_*` fields; bad input gives short messages; limits.
 - [Read-only and refusals](./read-only-and-refusals.md): refusal to start as a superuser, a writer, without a password or with a wrong one; writes refused even with read-only mode off; negative controls.
+- [Filings](./filings.md): `list_filings` and `compare_filings`, on the corpus and on every pair of real reports against the originals.
 - [Real data check](./real-data-check.md): strictly read-only comparison of the real database's answers with `data/raw`.
 
 ## Not mapped

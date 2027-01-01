@@ -168,7 +168,7 @@ const N = {
  mean:["_by_meaning()","exact scan",6,3,0,"","search.py","Compares the question with every passage. It avoids the approximate index on purpose: that index missed about 30% of the best results."],
  keyw:["_by_keywords()","English word forms",6,3,1,"","search.py","Full-text match on any word of the question.",{c:"Uses English word forms, like the stored text. Other languages would match poorly."}],
  hits:["_hits()","",6,3,2,"","search.py","Loads the winning passages with their company, document and location."],
- db:["_db(), connect_reader()","read only, checked",6,2,3,"","reader_role.py","All six tools connect here with a separate account that can only SELECT. The server refuses to run if that account could write."],
+ db:["_db(), connect_reader()","read only, checked",6,2,3,"","reader_role.py","All eight tools connect here with a separate account that can only SELECT. The server refuses to run if that account could write."],
  frag:["_text_fragment()","",6,2,5,"","mcp_server.py","Builds the highlight link only after checking it against the stored original."],
 };
 const T = { // tables: title, lane, columns, description, plan

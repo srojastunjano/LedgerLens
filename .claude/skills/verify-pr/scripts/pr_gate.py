@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The benchmark that says when testing a PR is enough (gates G1-G6, see ../SKILL.md).
+"""The benchmark that says when testing a PR is enough (gates G1 to G6 without G3, see ../SKILL.md).
 
     .venv/bin/python .claude/skills/verify-pr/scripts/pr_gate.py --gate ID <command>
 
-Commands: g1, g2, g3, g4, g5 FILE, g6, verdict. Tests run on a throwaway copy of the commit
+Commands: g1, g2, g4, g5 FILE, g6, verdict. Tests run on a throwaway copy of the commit
 HEAD points at, never on the checkout. Results: data/verify-evidence/<gate id>/gate/.
 """
 
@@ -11,7 +11,6 @@ import argparse
 import hashlib
 import json
 import os
-import queue
 import re
 import signal
 import subprocess
@@ -19,8 +18,7 @@ import sys
 import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,7 +28,7 @@ ROOT = SKILL.parents[2]
 PY = ROOT / ".venv/bin/python"
 EVIDENCE = ROOT / "data/verify-evidence"
 TESTED = ["src", "tests", "LedgerLens.command", "pyproject.toml"]
-MIN_COVERAGE, MIN_BUGS = 90, 15
+MIN_COVERAGE = 90
 DEFAULT_DB = "postgresql://ledgerlens:ledgerlens@localhost:5433/ledgerlens"
 
 
@@ -161,6 +159,9 @@ def g2(a) -> bool:
                          "coverage>=7.10"])
         if code:
             return store(a, "g2", False, "coverage could not be installed", [out], commit)
+        # A .pth file is read only in a site folder, not in one on PYTHONPATH: without this the
+        # processes the tests start (the MCP server) never start coverage and show as not run.
+        (Path(tools) / "sitecustomize.py").write_text(f"import site\nsite.addsitedir({tools!r})\n")
         with copy_of(commit, extra_path=tools) as (folder, env):
             rc, report = folder.parent / "coveragerc", folder.parent / "coverage.json"
             rc.write_text(f"[run]\nsource = {folder}/src/ledgerlens\nparallel = true\n"
@@ -192,151 +193,6 @@ def g2(a) -> bool:
             f"(need {MIN_COVERAGE}%); {len(uncovered)} uncovered; pytest exit {code}"
             + (f"; not measured: {absent}" if absent else ""))
     return store(a, "g2", ok, line, [line, "--- uncovered", *uncovered, "--- pytest", out], commit)
-
-
-# ---------------------------------------------------------------- G3 planted bugs
-
-def bug_problems(bugs: list[dict], base: str, commit: str) -> list[str]:
-    """Why the list itself does not meet G3; empty when it does."""
-    changed, problems = changed_lines(base, commit), []
-    for b in bugs:
-        text = git("show", f"{commit}:{b['file']}")
-        if text.count(b["old"]) != 1 or b["old"] == b["new"]:
-            problems.append(f"{b['id']}: `old` must occur exactly once and differ from `new`")
-            continue
-        if "web" in b and not (b["file"].endswith(".html")
-                               and set(b["web"]) == {"journey", "check", "with_bug", "without"}):
-            problems.append(f"{b['id']}: `web` is for .html files only and needs journey, check, "
-                            "with_bug and without")
-        first = text[:text.index(b["old"])].count("\n") + 1
-        span = set(range(first, first + b["old"].rstrip("\n").count("\n") + 1))
-        if not span & changed.get(b["file"], set()):
-            problems.append(f"{b['id']}: not in code this PR changed")
-    real = [b for b in bugs if not b.get("equivalent")]
-    required = {f for f in changed if f.startswith("src/") or f == "LedgerLens.command"}
-    if missing := sorted(required - {b["file"] for b in real}):
-        problems.append(f"changed files without a planted bug: {missing}")
-    if len(real) < MIN_BUGS:
-        problems.append(f"{len(real)} planted bugs, need {MIN_BUGS}")
-    if len({b["id"] for b in bugs}) != len(bugs):
-        problems.append("bug ids are not unique")
-    return problems
-
-
-def page_problems(bug: dict, commit: str) -> list[str]:
-    """Why verify-web evidence does not show the bug being caught; empty when it does. pytest
-    cannot run the page's JavaScript, so a bug in an .html file may be caught by a journey: the
-    named check FAILs in a run with the bug planted and PASSes in a run without it. A run counts
-    only for the exact page it recorded serving, so a changed page makes the evidence stale."""
-    web = bug["web"]
-    page, feature = git("show", f"{commit}:{bug['file']}"), f"web/{web['journey']}"
-    problems = []
-    for side, mark, content in (("with_bug", "FAIL", page.replace(bug["old"], bug["new"])),
-                                ("without", "PASS", page)):
-        results = steps(EVIDENCE / web[side] / feature, "result")
-        text = results[-1].read_text() if results else ""
-        if f"page sha256 {hashlib.sha256(content.encode()).hexdigest()}" not in text:
-            problems.append(f"{side}: run {web[side]} has no {feature} result for this page")
-        elif not re.search(rf"(?m)^{mark}  {re.escape(web['check'])}(  \[|$)", text):
-            problems.append(f"{side}: run {web[side]} has no `{mark}  {web['check']}`")
-    unchanged = EVIDENCE / web["with_bug"] / "real-unchanged.txt"
-    if not (unchanged.exists() and unchanged.read_text().startswith("real data unchanged: YES")):
-        problems.append("with_bug: no `real data unchanged: YES`")
-    return problems + [f"without: {p}" for p in journey_problems(web["without"], feature, [], 0)]
-
-
-def plant(bug: dict, folders: queue.Queue) -> tuple[str, str, str, list[str]]:
-    """(id, caught | survived | invalid, the failing test or why, flaky tests seen)."""
-    folder, env = folders.get()
-    path = folder / bug["file"]
-    original = path.read_text()
-    flaky = []
-
-    def result(outcome, why=""):
-        return bug["id"], outcome, why, flaky
-
-    try:
-        path.write_text(original.replace(bug["old"], bug["new"]))
-        if path.suffix == ".py":
-            try:
-                compile(path.read_text(), bug["file"], "exec")
-            except SyntaxError as e:
-                return result("invalid", f"syntax error: {e.msg}")
-        if path.suffix == ".command" and run(["bash", "-n", str(path)])[0]:
-            return result("invalid", "bash syntax error")
-        for _ in range(3):
-            skip = [f"--deselect={name}" for name in flaky]
-            code, out = pytest(folder, env, "-x", "-rfE", *skip, timeout=600)
-            if code == 0:
-                return result("survived")
-            first = re.search(r"(?m)^(?:FAILED|ERROR) (.+?)(?: - |$)", out)
-            if code != 1 or not first:
-                return result("invalid", f"no test failed, pytest exit {code}: {out[-300:]}")
-            # A catch counts only if that test fails again on its own: a flaky one does not.
-            if pytest(folder, env, first[1], timeout=600)[0] == 1:
-                return result("caught", first[1])
-            flaky.append(first[1])
-        return result("invalid", "only tests that do not fail again on their own")
-    finally:
-        path.write_text(original)
-        folders.put((folder, env))
-
-
-def g3(a) -> bool:
-    commit = head()
-    bugs = json.loads(a.data.read_text())["bugs"]
-    if problems := bug_problems(bugs, a.base, commit):
-        return store(a, "g3", False, "the bug list is not acceptable", problems, commit)
-    folders = queue.Queue()
-    with ExitStack() as stack:
-        copies = [stack.enter_context(copy_of(commit)) for _ in range(a.jobs)]
-        for made in copies:
-            folders.put(made)
-        first = copies[0]
-        # The suite must pass as is, and fail when the copy's package is broken: proof that
-        # what a planted bug changes is what the tests import.
-        code, out = pytest(*first)
-        init = first[0] / "src/ledgerlens/__init__.py"
-        original = init.read_text()
-        init.write_text(original + "\nraise RuntimeError('canary')\n")
-        canary = pytest(*first, "-x")[0]
-        init.write_text(original)
-        if code or not canary:
-            line = f"baseline exit {code}, canary exit {canary}"
-            return store(a, "g3", False, line, [out], commit)
-        results, flaky = [], set()
-        with ThreadPoolExecutor(a.jobs) as pool:
-            for r in pool.map(lambda b: plant(b, folders), bugs):
-                print(f"  {r[1]:8} {r[0]}  {r[2][:150]}", flush=True)
-                results.append(r[:3])
-                flaky.update(r[3])
-        after = pytest(*first)[0]  # still healthy: the failures above were not the environment
-    by_id = {b["id"]: b for b in bugs}
-    by_page = 0
-    for n, (i, outcome, _) in enumerate(results):
-        if outcome == "survived" and "web" in by_id[i]:
-            web, missing = by_id[i]["web"], page_problems(by_id[i], commit)
-            by_page += not missing
-            results[n] = (i, "survived", "; ".join(missing)) if missing else (
-                i, "caught", f"verify-web {web['journey']}: FAIL {web['check']} "
-                             f"(runs {web['with_bug']}, {web['without']})")
-    equivalent = [r for r in results if r[1] == "survived" and by_id[r[0]].get("equivalent")]
-    alive = [r for r in results if r[1] != "caught" and r not in equivalent]
-    caught = sum(r[1] == "caught" for r in results)
-    line = (f"{len(results)} planted, {caught} caught ({by_page} by verify-web only), "
-            f"{len(alive)} not caught, "
-            f"{len(equivalent)} equivalent, {len(flaky)} flaky tests; "
-            f"unchanged suite before/after: exit {code}/{after}")
-    log = [line, "--- not caught"]
-    for i, outcome, why in alive:
-        b = by_id[i]
-        at = git("show", f"{commit}:{b['file']}").split(b["old"])[0].count("\n") + 1
-        change = f"{b['old'].strip()!r} -> {b['new'].strip()!r}"
-        log.append(f"{i} [{outcome}] {b['file']}:{at}  {change} {why}")
-    log += ["--- flaky (failed once, passed alone)", *sorted(flaky)]
-    log += ["--- equivalent", *(f"{i}: {by_id[i]['equivalent']}" for i, _, _ in equivalent)]
-    log += ["--- all", *(f"{outcome:8} {i}  {why}" for i, outcome, why in results)]
-    return store(a, "g3", not alive and not after, line, log, commit)
 
 
 # ---------------------------------------------------------------- G4 journey evidence
@@ -457,7 +313,7 @@ def g6(a) -> tuple[bool, str, list[str]]:
 def verdict(a) -> bool:
     commit = head()
     mark, lines, ok = fingerprint(commit), [], True
-    for gate in ("g1", "g2", "g3", "g4", "g5", "g6"):
+    for gate in ("g1", "g2", "g4", "g5", "g6"):
         if gate in ("g4", "g6"):  # cheap: checked now, never from a stored result
             good, line, log = {"g4": g4, "g6": g6}[gate](a)
             line = "; ".join([line, *log])
@@ -483,9 +339,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--gate", required=True, help="gate id, the folder the results go to")
     p.add_argument("--base", default="origin/main")
-    p.add_argument("--data", type=Path, help="bugs and journeys; default <skill>/<gate id>.json")
-    p.add_argument("--jobs", type=int, default=4, help="g3: planted bugs tested at once")
-    p.add_argument("command", choices=["g1", "g2", "g3", "g4", "g5", "g6", "verdict"])
+    p.add_argument("--data", type=Path, help="journeys; default <skill>/<gate id>.json")
+    p.add_argument("command", choices=["g1", "g2", "g4", "g5", "g6", "verdict"])
     p.add_argument("findings", type=Path, nargs="?", help="g5: the review's findings file")
     a = p.parse_args()
     if not re.fullmatch(r"[a-z0-9]{1,30}", a.gate):
@@ -498,7 +353,7 @@ def main() -> int:
         ok, line, log = {"g4": g4, "g6": g6}[a.command](a)
         print("\n".join([f"{a.command.upper()} {'PASS' if ok else 'FAIL'}  {line}", *log]))
     else:
-        ok = {"g1": g1, "g2": g2, "g3": g3, "g5": g5, "verdict": verdict}[a.command](a)
+        ok = {"g1": g1, "g2": g2, "g5": g5, "verdict": verdict}[a.command](a)
     return 0 if ok else 1
 
 

@@ -481,11 +481,11 @@ def session(test_url, reader, world, raw_dir):
 # --- coverage -------------------------------------------------------------------------------
 
 
-def test_the_server_says_what_it_is_and_lists_six_read_only_tools(session):
+def test_the_server_says_what_it_is_and_lists_its_read_only_tools(session):
     tools = session.run(session.client.list_tools()).tools
     assert {t.name for t in tools} == {
         "list_companies", "search_documents", "get_figures", "list_concepts",
-        "get_insider_trades", "open_source",
+        "get_insider_trades", "open_source", "list_filings", "compare_filings",
     }  # fmt: skip
     assert all(t.annotations.read_only_hint is True for t in tools)
     text = session.client.instructions
@@ -499,7 +499,7 @@ def test_the_server_says_what_it_is_and_lists_six_read_only_tools(session):
 
 def test_every_input_schema_says_no_other_arguments_are_accepted(session):
     tools = session.run(session.client.list_tools()).tools
-    assert len(tools) == 6
+    assert len(tools) == 8
     for tool in tools:
         assert tool.input_schema["additionalProperties"] is False, tool.name
         assert tool.input_schema["type"] == "object" and "properties" in tool.input_schema
@@ -513,6 +513,8 @@ def test_every_input_schema_says_no_other_arguments_are_accepted(session):
         ("list_concepts", {"company": "ACME"}),
         ("get_figures", {"company": "ACME", "concept": "Revenues"}),
         ("get_insider_trades", {"company": "ACME"}),
+        ("list_filings", {"company": "ACME"}),
+        ("compare_filings", {"company": "ACME"}),
         ("open_source", {"block_id": None}),  # filled in from the stored blocks below
     ],
 )

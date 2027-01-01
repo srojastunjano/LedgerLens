@@ -1,0 +1,29 @@
+{
+  "about": "Fictional filings of BETA and GAMA, and what list_filings must answer. Written by hand before the tool existed. A filing is [company, filing_ref, published_at (UTC), period_end, [[doc_type, status], ...]]. The 8-K and its exhibit are one filing. f-joint is filed under both companies.",
+  "filings": [
+    ["BETA", "f-10k-2024", "2025-02-20T21:00:00Z", "2024-12-31", [["10-K", "parsed"]]],
+    ["BETA", "f-10k-2025", "2026-02-19T21:00:00Z", "2025-12-31", [["10-K", "parsed"]]],
+    ["GAMA", "f-gama-10k", "2026-02-01T21:00:00Z", "2025-12-31", [["10-K", "parsed"]]],
+    ["BETA", "f-8k", "2026-03-05T11:00:00Z", "2026-03-04", [["EX-99.1", "parsed"], ["8-K", "parsed"]]],
+    ["BETA", "f-joint", "2026-03-05T22:00:00Z", "2026-03-03", [["4", "parsed"]]],
+    ["GAMA", "f-joint", "2026-03-05T22:00:00Z", "2026-03-03", [["4", "parsed"]]],
+    ["BETA", "f-10q", "2026-05-01T20:00:00Z", "2026-03-31", [["10-Q", "queued"]]],
+    ["BETA", "f-late", "2026-05-31T23:59:59Z", "2026-05-29", [["4", "parsed"]]]
+  ],
+  "cases": [
+    {"name": "one company, newest first, an exhibit inside its filing", "args": {"company": "BETA"},
+     "matching_filings": 6, "expect": ["BETA f-late", "BETA f-10q", "BETA f-joint", "BETA f-8k", "BETA f-10k-2025", "BETA f-10k-2024"]},
+    {"name": "one month, both ends included", "args": {"company": "beta", "published_from": "2026-05-01", "published_to": "2026-05-31"},
+     "matching_filings": 2, "expect": ["BETA f-late", "BETA f-10q"]},
+    {"name": "by type", "args": {"company": "BETA", "doc_types": ["10-K", "10-Q"]},
+     "matching_filings": 3, "expect": ["BETA f-10q", "BETA f-10k-2025", "BETA f-10k-2024"]},
+    {"name": "by exhibit type, the whole filing is shown", "args": {"doc_types": ["EX-99.1"]},
+     "matching_filings": 1, "expect": ["BETA f-8k"]},
+    {"name": "every company; a joint filing appears under each", "args": {"published_from": "2026-03-01", "published_to": "2026-03-31"},
+     "matching_filings": 3, "expect": ["BETA f-joint", "GAMA f-joint", "BETA f-8k"]},
+    {"name": "cut by the limit", "args": {"company": "BETA", "limit": 2},
+     "matching_filings": 6, "truncated": true, "expect": ["BETA f-late", "BETA f-10q"]},
+    {"name": "nothing in the range", "args": {"company": "BETA", "published_from": "2027-01-01"},
+     "matching_filings": 0, "expect": []}
+  ]
+}
