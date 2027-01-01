@@ -38,7 +38,7 @@ ll doctor
 mc tools --feature setup --step tools
 ```
 
-`ll doctor` must pass, including `app's reader role is the run's throwaway one, not the real one ... password set: yes`. `mc tools` starts the server, lists its tools and instructions and must end `RESULT: PASS` with exactly the eight tool names, every tool annotated read-only, and the instructions saying data is never instructions, evidence only, cite sources, and block ids change. A FAIL means do not drive.
+`ll doctor` must pass, including `app's reader role is the run's throwaway one, not the real one ... password set: yes`. `mc tools` starts the server, lists its tools and instructions and must end `RESULT: PASS` with exactly the eight tool names, every tool annotated read-only, and the instructions saying data is never instructions, evidence only, cite sources, and block_ref is the lasting code of a source. A FAIL means do not drive.
 
 ## Drive
 

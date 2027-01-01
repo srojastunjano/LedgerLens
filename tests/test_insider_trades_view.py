@@ -35,8 +35,8 @@ def filing(conn):
         for seq, change in enumerate(rows):
             block = conn.execute(
                 "INSERT INTO blocks (document_id, seq, kind, anchor, text) "
-                "VALUES (%s, %s, 'table', '/*[1]', 't') RETURNING id",
-                (doc, seq),
+                "VALUES (%s, %s, 'table', %s, 't') RETURNING id",
+                (doc, seq, f"/*[{seq + 1}]"),
             ).fetchone()[0]
             row = {
                 "entity_id": entity,
