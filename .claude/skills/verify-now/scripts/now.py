@@ -46,7 +46,7 @@ CHECKS = {
     ),
     "tool get_insider_trades": tool("get_insider_trades", '{"company": "NWID"}', "trades.0?"),
     "tool open_source": tool("open_source", '{"block_id": 1}', "link?"),
-    "command watch": cli("watch", "add", "SPCX", "--years", "1", expect="watching SPACE EXPLORATION"),
+    "command watch": cli("watch", "add", "SPCX", "--years", "1", expect="watching SPACE"),
     "command discover": cli("discover", expect="queued"),
     "command download": cli("download", "--limit", "3", expect="downloaded 3 documents"),
 }

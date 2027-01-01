@@ -104,7 +104,7 @@ def test_no_match_in_the_words_still_gives_nearest_by_meaning(conn, indexed):
     assert find(conn, "") == []
 
 
-# --- the vector side is exact: the HNSW index must never decide the result ---------------------
+# --- the vector side is exact: an approximate index must never decide the result ---------------
 
 
 class AxisEmbedder(FakeEmbedder):
@@ -130,9 +130,10 @@ def fill(conn, doc_id, n, vector_sql, prefix):
 
 
 def use_the_index_if_it_can(conn):
-    """Make the planner prefer the HNSW index whenever the query allows it, and make the index
-    poor (it looks at one candidate): any result that still equals the exact ranking cannot have
-    come from it."""
+    """Add an HNSW index (the schema has none), make the planner prefer it whenever the query
+    allows it, and make it poor (it looks at one candidate): any result that still equals the
+    exact ranking cannot have come from it."""
+    conn.execute("CREATE INDEX ON passages USING hnsw (embedding vector_cosine_ops)")
     conn.execute("SET enable_seqscan = off")
     conn.execute("SET enable_sort = off")
     conn.execute("SET hnsw.ef_search = 1")
