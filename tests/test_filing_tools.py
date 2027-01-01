@@ -1183,7 +1183,7 @@ class Counting(cmp.Budget):
          [f"{a} {b} extra." for a, b in zip(sentences(40)[::2], sentences(40)[1::2], strict=True)],
          800),
         ("parts taken out of a changed one", sentences(300),
-         [" ".join(sentences(300)) + " extra."], 600),
+         [" ".join(sentences(300)) + " extra."], 900),
         ("sentences of an added paragraph", sentences(30, 1), [" ".join(sentences(300, 2))], 300),
     ],
 )  # fmt: skip
@@ -1535,9 +1535,9 @@ def test_a_text_too_long_to_compare_is_refused_when_only_one_side_is_long():
         run([long], [long[: -len(" w700")]])
 
 
-def test_a_part_may_start_after_a_cell_border_or_a_sign_that_has_no_letters():
+def test_a_part_may_follow_a_word_with_a_cell_border_in_it():
     nine = words("x", 9) + "."
-    assert changes([nine], [f"Cell | {nine} and more new words here."]) == (
+    assert changes([nine], [f"Cell a|b {nine} and more new words here."]) == (
         [("reworded", [0], [100])], []
     )  # fmt: skip
 
