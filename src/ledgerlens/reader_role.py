@@ -11,6 +11,12 @@ from ledgerlens.config import settings
 
 ROLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 STATEMENT_TIMEOUT_MS = 15_000
+CONNECT = {  # how every connection of the reader is opened
+    "connect_timeout": 10,
+    "options": "-c default_transaction_read_only=on "
+    f"-c statement_timeout={STATEMENT_TIMEOUT_MS} "
+    "-c idle_in_transaction_session_timeout=60000",
+}
 # Roles that read or write the server's files or run programs, or write every table.
 DANGEROUS_MEMBERSHIPS = (
     "pg_write_all_data",
@@ -120,13 +126,7 @@ def connect_reader(role: str | None = None, password: str | None = None) -> psyc
     checks the role on every connection."""
     conninfo = reader_conninfo(role, password)
     try:
-        conn = psycopg.connect(
-            conninfo,
-            connect_timeout=10,
-            options=f"-c default_transaction_read_only=on "
-            f"-c statement_timeout={STATEMENT_TIMEOUT_MS} "
-            "-c idle_in_transaction_session_timeout=60000",
-        )
+        conn = psycopg.connect(conninfo, **CONNECT)
     except psycopg.OperationalError:
         raise ReaderError(
             "cannot connect to the database as the reader role. Is the database running "
@@ -134,13 +134,22 @@ def connect_reader(role: str | None = None, password: str | None = None) -> psyc
             "LEDGERLENS_READER_PASSWORD right?"
         ) from None
     try:
+        prepare(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def prepare(conn: psycopg.Connection) -> None:
+    """Make a new connection of the reader ready for use. Raises ReaderError when its role could
+    do more than read."""
+    try:
         problems = check_reader(conn)
         conn.rollback()
     except psycopg.Error:
-        conn.close()
         raise ReaderError("cannot check the privileges of the reader role") from None
     if problems:
-        conn.close()
         raise ReaderError(
             "refusing to run: " + "; ".join(problems) + ". The server needs a role that can "
             "only SELECT: run `python -m ledgerlens setup-reader`."
@@ -148,4 +157,3 @@ def connect_reader(role: str | None = None, password: str | None = None) -> psyc
     register_vector(conn)
     conn.rollback()
     conn.read_only = True
-    return conn

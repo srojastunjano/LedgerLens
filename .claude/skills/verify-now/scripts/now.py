@@ -31,6 +31,7 @@ CHECKS = {
     "command search": cli("search", "ransom", "--limit", "1", expect="10k-2024.htm#risk-cyber"),
     "command setup-reader": ["ll", "reader-setup"],
     "command mcp": ["mc", "tools"],
+    "command serve": ["pytest", "tests/test_http_server.py"],
     "command web": ["pytest", "tests/test_web.py"],
     "tool list_companies": tool("list_companies", "{}", "companies#=2"),
     "tool list_filings": tool("list_filings", '{"company": "NWID"}', "filings.0?"),

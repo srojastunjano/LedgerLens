@@ -1,6 +1,7 @@
-"""Read-only MCP server over stdio: lets an agent such as Claude Code or Codex answer questions
-from the stored filings, with sources. It connects only as the reader role (reader_role.py),
-every query runs in a READ ONLY transaction, and nothing here writes."""
+"""Read-only MCP server: lets an agent such as Claude Code or Codex answer questions from the
+stored filings, with sources. Runs over stdio here, and over HTTP with http_server.py. It
+connects only as the reader role (reader_role.py), every query runs in a
+READ ONLY transaction, and nothing here writes."""
 
 import functools
 import hashlib
@@ -31,6 +32,8 @@ from ledgerlens.search import search
 log = logging.getLogger("ledgerlens.mcp")
 
 MAX_RESPONSE_CHARS = 40_000  # a response is cut to fit, and says so
+MAX_CALLS = 4  # tools running at once; the others wait
+MAX_WAIT = 20  # seconds a call waits for its turn
 MAX_QUERY_CHARS = 500
 MAX_ID = 2**63 - 1
 SEARCH_TEXT_CHARS = 1_500
@@ -134,12 +137,24 @@ async def _strict_arguments(ctx, call_next):
     if ctx.method == "tools/list" and isinstance(result, dict):  # already in wire form
         for tool in result["tools"]:
             tool["inputSchema"]["additionalProperties"] = False
+    if ctx.method == "tools/call" and isinstance(result, dict) and result.get("isError"):
+        for part in result["content"]:  # pydantic adds a link to its own manual
+            part["text"] = re.sub(r"\s*For further information visit \S+", "", part["text"])
     return result
 
 
 mcp = MCPServer("ledgerlens", instructions=INSTRUCTIONS, middleware=[_strict_arguments])
 _tool = functools.partial(mcp.tool, annotations=READ_ONLY, structured_output=False)
 _search_lock = threading.Lock()
+_turns = threading.BoundedSemaphore(MAX_CALLS)
+_pool = None  # shared connections, when the server is public
+
+
+def go_public(pool) -> None:
+    """Serve people who are not the owner: share the connections of `pool`, and keep what only
+    the owner can act on (setup commands) out of the messages."""
+    global _pool
+    _pool = pool
 
 
 # --- plumbing -------------------------------------------------------------------------------
@@ -147,9 +162,15 @@ _search_lock = threading.Lock()
 
 @contextmanager
 def _db():
+    snapshot = psycopg.IsolationLevel.REPEATABLE_READ  # one snapshot per call
+    if _pool:
+        with _pool.connection() as conn:
+            conn.isolation_level = snapshot
+            yield conn
+        return
     conn = connect_reader()
     try:
-        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ  # one snapshot per call
+        conn.isolation_level = snapshot
         yield conn
     finally:
         conn.rollback()
@@ -174,11 +195,16 @@ def _guard(fn):
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
+        if not _turns.acquire(timeout=MAX_WAIT):
+            raise ToolError("The server is busy. Try again in 30 seconds.")
         try:
             return _dump(fn(*args, **kwargs))
         except ToolError:
             raise
         except ReaderError as e:
+            if _pool:
+                log.error("reader role: %s", e)
+                raise ToolError("The data cannot be reached now. Try again later.") from None
             raise ToolError(str(e)) from None
         except psycopg.errors.QueryCanceled:
             raise ToolError(
@@ -190,6 +216,11 @@ def _guard(fn):
             raise ToolError(
                 "The database could not answer this request. Try again, or narrow the query."
             ) from None
+        except Exception:
+            log.exception("error in %s", fn.__name__)
+            raise ToolError("The server failed on this request. Try another one.") from None
+        finally:
+            _turns.release()
 
     wrapper.__annotations__["return"] = str
     return wrapper
