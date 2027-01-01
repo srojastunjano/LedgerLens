@@ -116,6 +116,11 @@ CODES = {  # SEC Form 4 transaction codes
 
 
 
+def refusal(message: str) -> CallToolResult:
+    """The answer to a call that is refused before the tool runs."""
+    return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
+
+
 async def _strict_arguments(ctx, call_next):
     """Middleware: a tool call with an argument the tool does not have is refused (the SDK
     would drop it silently, and `compny="KSTR"` would search every company), and the listed
@@ -132,7 +137,7 @@ async def _strict_arguments(ctx, call_next):
                 f"{', '.join(map(repr, unknown[:5]))}. "
                 f"Valid arguments: {', '.join(valid) or 'none'}."
             )
-            return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
+            return refusal(message)
     result = await call_next(ctx)
     if ctx.method == "tools/list" and isinstance(result, dict):  # already in wire form
         for tool in result["tools"]:

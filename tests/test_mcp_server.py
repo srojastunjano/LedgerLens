@@ -3,8 +3,10 @@ database and a throwaway reader role."""
 
 import asyncio
 import hashlib
+import itertools
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -14,10 +16,12 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
+import httpx2
 import psycopg
 import pytest
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
 
 import test_reader_role
 from ledgerlens.db import connect
@@ -477,6 +481,37 @@ class Session:
         return result.content[0].text
 
 
+@pytest.fixture(scope="module")
+def gate(test_url):
+    """The database of keys beside the test database, and a throwaway login for it."""
+    role, password = f"ledgerlens_gt_{secrets.token_hex(5)}", secrets.token_hex(16)
+    env = {"LEDGERLENS_GATE_ROLE": role, "LEDGERLENS_GATE_PASSWORD": password}
+    done = run_cli(["setup-access"], server_env(test_url, "", "", **env))
+    assert done.returncode == 0, done.stderr
+    yield env
+    name = psycopg.conninfo.conninfo_to_dict(test_url)["dbname"] + "_access"
+    with psycopg.connect(test_url, autocommit=True) as owner:
+        owner.execute(f"DROP DATABASE {name} WITH (FORCE)")
+        owner.execute(f'DROP ROLE "{role}"')
+
+
+def new_key(env, name=None) -> str:
+    done = run_cli(["keys", "create", name or secrets.token_hex(5)], env)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.split()[-1]
+
+
+class Keys(httpx2.Auth):
+    """Sends each request with the next of several keys."""
+
+    def __init__(self, keys):
+        self.keys = itertools.cycle(keys)
+
+    def auth_flow(self, request):
+        request.headers["Authorization"] = f"Bearer {next(self.keys)}"
+        yield request
+
+
 @contextmanager
 def http_server(env):
     """`ledgerlens serve` on a free port. Gives its address."""
@@ -507,8 +542,12 @@ def session(request, test_url, reader, world, raw_dir):
         with Session(env) as s:
             yield s
     else:
-        with http_server(env) as url, Session(env, url=f"{url}/mcp") as s:
-            yield s
+        env |= request.getfixturevalue("gate")
+        keys = Keys(new_key(env) for _ in range(20))  # one alone would reach its limit
+        with http_server(env) as url:
+            client = httpx2.AsyncClient(auth=keys, timeout=120)
+            with Session(env, url=streamable_http_client(f"{url}/mcp", http_client=client)) as s:
+                yield s
 
 
 # --- coverage -------------------------------------------------------------------------------
