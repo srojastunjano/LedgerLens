@@ -11,7 +11,8 @@ from functools import cached_property
 
 SIMILAR = 0.5  # share of words in common, in order, from which two paragraphs are one, reworded
 MIN_WORDS = 8  # shorter text must be equal: it could occur inside another paragraph by chance
-PAGE_LINES = 5  # a short line repeated this often, except for a rising number, is a page footer
+PAGE_LINES = 5  # a short line repeated this often, with a rising number, is a page footer
+PAGE_GAP = 5  # most a page number rises from one footer to the next; a year is not one
 CONTEXT = 5  # unchanged words shown on each side of an edit
 BUDGET = 10  # seconds of the thread's own CPU time for one comparison, edits included
 MAX_WORDS = 3000  # longest text compared word by word (0.5 s at worst); the longest real: 1,220
@@ -137,19 +138,34 @@ def read(blocks: list[tuple[int, str, str | None, str]], budget: Budget | None =
 
 
 def _page_lines(paragraphs: list[tuple[int, str]], budget: Budget) -> set[int]:
+    """The short lines of a page footer: in each group of lines that differ only in their last
+    number, the longest run of numbers that rise page by page, if it has PAGE_LINES lines. A
+    number out of the run (a year, a figure) is text; the same number twice is one page."""
     lines: dict[str, list[tuple[int, int]]] = {}
     for i, text in paragraphs:
         budget.check()
         numbers = re.findall(r"\d+", text)
         if numbers and len(numbers[-1]) < 5 and len(text.split()) <= MIN_WORDS:
             lines.setdefault(re.sub(r"\d+", "#", text), []).append((i, int(numbers[-1])))
-    return {
-        i
-        for found in lines.values()
-        if len(found) >= PAGE_LINES
-        and all(a < b for (_, a), (_, b) in zip(found, found[1:], strict=False))
-        for i, _ in found
-    }
+    pages: set[int] = set()
+    for found in lines.values():
+        if len(found) < PAGE_LINES:
+            continue
+        best: list[list[int]] = []  # best[j]: the longest run ending at line j, as indexes
+        for j, (_, number) in enumerate(found):
+            budget.check()
+            runs = [run for run in best if 0 < number - found[run[-1]][1] <= PAGE_GAP]
+            best.append([*max(runs, key=len, default=[]), j])
+        run = set(max(best, key=len))
+        if len(run) >= PAGE_LINES:
+            pages |= {
+                found[j][0]
+                for j in range(len(found))
+                if j in run
+                or (j - 1 in run and found[j - 1][1] == found[j][1])
+                or (j + 1 in run and found[j + 1][1] == found[j][1])
+            }
+    return pages
 
 
 def compare(
@@ -159,7 +175,7 @@ def compare(
     moved, or whose paragraph was split or joined, is not a change. Raises TooLong when the
     budget runs out or a text is too long to compare."""
     budget = budget or Budget()
-    run_old, run_new = _running(old), _running(new)
+    run_old, run_new = Running(old), Running(new)
     added, cut_new, same = _not_in(new, old, run_old, budget)
     removed, cut_old, _ = _not_in(old, new, run_new, budget)
     # Unchanged text that is only a part of a changed paragraph on the other side.
@@ -210,13 +226,38 @@ def compare(
     return changes, unchanged
 
 
-def _running(text: Text) -> str:
-    """All the text of a document, paragraphs and tables, without spaces."""
-    return "\n".join(map(_squash, [" ".join(u.text for u in text.units), *text.tables]))
+class Running:
+    """All the text of a document, paragraphs and tables, without spaces, and where its words
+    start."""
+
+    def __init__(self, text: Text):
+        self.text = "\n".join(map(_squash, [" ".join(u.text for u in text.units), *text.tables]))
+        self.starts: set[int] = set()
+        at = 0
+        for words in [[w for u in text.units for w in u.key], *(t.split() for t in text.tables)]:
+            for word in words:
+                self.starts.add(at)
+                at += len(_squash(word))
+            at += 1  # the line break between the paragraphs and each table
+
+    def has(self, squashed: str, budget: Budget) -> bool:
+        """The text stands in it, starting at a word or after a sign, never inside a word or a
+        number ("12" is not in "112")."""
+        return _find(self.text, self.starts, squashed, budget)
+
+
+def _find(text: str, starts: set[int], part: str, budget: Budget) -> bool:
+    at = text.find(part)
+    while at >= 0:
+        budget.check()
+        if at in starts or (at > 0 and not text[at - 1].isalnum()):
+            return True
+        at = text.find(part, at + 1)
+    return False
 
 
 def _not_in(
-    text: Text, other: Text, running: str, budget: Budget
+    text: Text, other: Text, running: Running, budget: Budget
 ) -> tuple[list[Unit], list[Unit], list[Unit]]:
     """Split the units into: those the other document does not have, those it has with other
     paragraph limits, spaces or in a table, and those it has as they are."""
@@ -226,7 +267,7 @@ def _not_in(
         budget.check()
         if u.text in whole:
             same.append(u)
-        elif len(u.key) >= MIN_WORDS and u.squashed in running:
+        elif len(u.key) >= MIN_WORDS and running.has(u.squashed, budget):
             cut.append(u)
         else:
             missing.append(u)
@@ -245,29 +286,27 @@ def _parts(units: list[Unit], cut: list[Unit], budget: Budget) -> dict[int, list
         found[id(u)] = []
         for c in cut:
             budget.check()
-            if _inside(c, u):
+            if _inside(c, u, budget):
                 found[id(u)].append(c)
     return found
 
 
-def _inside(part: Unit, unit: Unit) -> bool:
+def _inside(part: Unit, unit: Unit, budget: Budget) -> bool:
     """The part stands in the unit, starting at one of its words or after a sign (a bullet, or
     the hyphen where a page broke a word), never inside a word or a number ("1" is not a part
     of "11"), and ending anywhere: without spaces, because an ending that only gained or lost
-    characters is a rewording too."""
-    at = unit.squashed.find(part.squashed)
-    while at >= 0:
-        if at in unit.starts or not unit.squashed[at - 1].isalnum():
-            return True
-        at = unit.squashed.find(part.squashed, at + 1)
-    return False
+    characters is a rewording too. A heading that a paragraph only cites is not part of it: it
+    must start the paragraph."""
+    if part.kind == "heading" and unit.kind != "heading":
+        return unit.squashed.startswith(part.squashed, re.match(r"\W*", unit.squashed).end())
+    return _find(unit.squashed, unit.starts, part.squashed, budget)
 
 
-def _has_sentence(unit: Unit, running: str, budget: Budget) -> bool:
+def _has_sentence(unit: Unit, running: Running, budget: Budget) -> bool:
     """A whole sentence of MIN_WORDS words or more of the unit stands in the running text."""
     for sentence in re.split(r"(?<=[.!?]) ", unit.text):
         budget.check()
-        if len(sentence.split()) >= MIN_WORDS and _squash(sentence) in running:
+        if len(sentence.split()) >= MIN_WORDS and _squash(sentence) in running.text:
             return True
     return False
 

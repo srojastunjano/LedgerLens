@@ -607,7 +607,9 @@ def compare_filings(
     with _db() as conn:  # everything is read here: the comparison is computed after leaving
         entity_id, ticker = _company(conn, company, required=True)
         cur = conn.cursor(row_factory=dict_row)
-        latest = _report(cur, entity_id, ticker, document_id, REPEATED.get(doc_type), None)
+        latest = _report(  # a 10-KT is asked for by name; a 10-K may be a 10-KT
+            cur, entity_id, ticker, document_id,
+            ["10-KT"] if doc_type == "10-KT" else REPEATED.get(doc_type), None)  # fmt: skip
         kinds = REPEATED.get(_type(latest["doc_type"]))
         if kinds is None and previous_document_id is None:
             raise ToolError(
@@ -717,7 +719,14 @@ def compare_filings(
             {"document_id": d["id"], "doc_type": d["doc_type"],
              "published_at": d["published_at"].date()} for d in waiting
         ]  # fmt: skip
-        warnings.append("Newer reports of this type are known but their text is not stored.")
+        between = [d for d in waiting if d["published_at"] < latest["published_at"]]
+        if between:
+            warnings.append(
+                "A report published between these two is known but its text is not stored, so "
+                "it was skipped."
+            )
+        if len(between) < len(waiting):
+            warnings.append("Newer reports of this type are known but their text is not stored.")
     if exhibits:
         payload["exhibits_not_compared"] = exhibits
         warnings.append(_exhibit_warning(exhibits))
@@ -762,9 +771,9 @@ def _exhibit_warning(exhibits: list[dict]) -> str:
             f" To compare them give document_id={found['report'][0]['document_id']} and "
             f"previous_document_id={found['previous_report'][0]['document_id']}."
         )
-    elif any(found.values()):
+    elif all(found.values()):
         text += " To compare two exhibits give their ids as document_id and previous_document_id."
-    else:
+    elif not any(found.values()):
         text += " Its text is not stored yet."
     return text
 

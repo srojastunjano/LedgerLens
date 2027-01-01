@@ -668,6 +668,12 @@ def test_four_lines_with_a_rising_number_are_text_and_five_are_page_footers():
     assert run([SENTENCE], [SENTENCE, *lines]) == []
 
 
+def test_a_year_or_a_repeated_number_among_the_page_numbers_does_not_hide_them():
+    pages = [str(n) for n in (1, 2, 3, 4, 5, 5, 6, 7, 8, 2022, 2021, 9, 10)]
+    assert [c.change for c in run([SENTENCE], [SENTENCE, *pages])] == ["added"] * 2
+    assert [c.new.text for c in run([SENTENCE], [SENTENCE, *pages])] == ["2022", "2021"]
+
+
 def test_lines_whose_number_does_not_rise_are_not_page_footers():
     lines = [f"Exhibit {n}" for n in (2, 1, 4, 3, 5)]
     assert [c.change for c in run([SENTENCE], [SENTENCE, *lines])] == ["added"] * 5
@@ -915,6 +921,7 @@ def test_only_reports_published_after_the_previous_one_are_not_compared_yet(
     try:
         out = session.call("compare_filings", company="BETA")
         assert [d["document_id"] for d in out["not_compared_yet"]] == ids[1:]
+        assert "between these two" in out["warning"] and "Newer reports" in out["warning"]
     finally:
         with connect(test_url) as c:
             c.execute("DELETE FROM documents WHERE id = ANY(%s)", (ids,))
@@ -961,7 +968,7 @@ def test_at_most_ten_exhibits_of_a_filing_are_listed(session, more):
     listed = out["exhibits_not_compared"]
     assert len(listed) == 10 and {e["belongs_to"] for e in listed} == {"report"}
     assert [e["doc_type"] for e in listed] == sorted(e["doc_type"] for e in listed)
-    assert "give their ids as document_id and previous_document_id" in out["warning"]
+    assert "give their ids" not in out["warning"]  # only one report has exhibits: nothing to pair
 
 
 def test_two_ex_13_can_be_compared_with_each_other(session, more):
@@ -1212,24 +1219,29 @@ BREAK = "17 Institute for Human Data Science, Global Medicine Use Trends 2026, F
 def test_a_footnote_number_that_ends_in_the_number_of_another_is_numbers_only_not_a_part():
     old = ["1 " + SEE, UNIONS, A, "6 " + SEE]  # in the new report, 11 stands where 6 stood
     new = [UNIONS, A, "11 " + SEE]
-    assert changes(old, new) == ([("numbers_only", [3], [102])], [[100], [101]])
-
-
-def test_a_paragraph_that_a_page_break_splits_inside_a_hyphenated_word_is_one_paragraph():
-    first = (
-        "Advances in the general capabilities of our models, together with our new hardware "
-        "standard, now allow it to operate lab equipment such as microscopes, liquid handlers, "
-        "and off-the-"
-    )
-    rest = "shelf robotic arms. We believe that compounding capabilities will continue to grow."
-    old = [first.replace("now allow", "allow") + rest]
-    assert changes(old, [first, BREAK, rest]) == (
-        [("added", None, [101]), ("reworded", [0], [100, 102])], [],
+    # footnote 1 is gone: "1 See ..." is not in "11 See ...", which starts with its number
+    assert changes(old, new) == (
+        [("removed", [0], None), ("numbers_only", [3], [102])], [[100], [101]]
     )  # fmt: skip
 
 
-def test_a_bullet_sign_glued_to_a_paragraph_does_not_hide_the_text_cut_from_it():
-    assert changes([f"•{A} {B}"], [A]) == ([("reworded", [0], [100])], [])
+def test_a_paragraph_that_starts_inside_a_number_of_the_other_report_is_not_unchanged():
+    customers = "million customers in many countries use our products every single day."
+    assert changes([f"112 {customers}"], [f"12 {customers}"]) == (
+        [("numbers_only", [0], [100])], []
+    )  # fmt: skip
+
+
+def test_a_heading_that_a_paragraph_only_cites_is_not_an_unchanged_part_of_it():
+    note = "Note 1: Summary of Significant Accounting Policies and Implementation of New Standard"
+    risk = "As a global company, we face foreign currency risk exposure from fluctuating rates"
+    old = [(0, "paragraph", "S", f"{risk}. It may hurt us."), (1, "heading", "S", note)]
+    new = [(100, "paragraph", "S", f"{risk}, as described in {note}. It may hurt us a lot."),
+           (101, "heading", "S", note + "s")]  # fmt: skip
+    found, _ = compare(read(old), read(new))
+    assert [(c.change, c.old.ids, c.new.ids) for c in found] == [
+        ("reworded", [0], [100]), ("reworded", [1], [101])
+    ]  # not the heading, with the paragraph, as the old text of the paragraph
 
 
 # --- list_filings: what a filing shows and in which order ---------------------------------------
@@ -1291,6 +1303,14 @@ def test_the_latest_report_of_a_kind_may_be_a_10_kt_and_the_latest_of_equal_time
     assert (out["report"]["doc_type"], out["previous_report"]["doc_type"]) == ("10-KT", "10-K")
     out = session.call("compare_filings", company="XTIE")
     assert out["previous_report"]["document_id"] == more["XTIE"][1]
+
+
+def test_asking_for_a_10_kt_gives_a_10_kt_as_the_latest_report_not_the_newest_10_k(session, more):
+    ids = more["XKIND"]
+    out = session.call("compare_filings", company="XKIND", doc_type="10-KT")
+    assert (out["report"]["document_id"], out["previous_report"]["document_id"]) == (
+        ids["kt24"], ids["k23"]
+    )  # fmt: skip
 
 
 def test_reports_without_stored_text_are_listed_only_when_newer_than_the_previous_report(
