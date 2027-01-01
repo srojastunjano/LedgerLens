@@ -82,8 +82,9 @@ def test_when_the_data_is_lost_users_see_no_internal_detail(test_url, reader, wo
             owner.execute(f'ALTER ROLE "{role}" LOGIN')
         assert answer["isError"] and not [w for w in INTERNALS if w in answer["content"][0]["text"]]
         assert (health.status_code, health.text) == (503, "unavailable")
-        again = post(url, json=call("list_companies"), timeout=60).json()["result"]
-        assert not again["isError"]  # it recovers by itself
+        # It recovers by itself, within one more call.
+        answers = [post(url, json=call("list_companies"), timeout=60).json() for _ in range(2)]
+        assert not answers[1]["result"]["isError"]
 
 
 def test_a_wrong_argument_gives_a_short_message_without_links(url):

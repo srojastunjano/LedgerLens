@@ -60,6 +60,9 @@ def serve(port: int) -> None:
         min_size=1,
         max_size=mcp_server.MAX_CALLS + 1,  # one for /health
         timeout=10,
+        # Give up soon and start again with the next call: the waits between tries double, so
+        # with the default the service stays down for minutes after the database is back.
+        reconnect_timeout=3,
     ) as pool:
         mcp_server.go_public(pool)
         uvicorn.run(build_app(), host="127.0.0.1", port=port, access_log=False, log_level="warning")
