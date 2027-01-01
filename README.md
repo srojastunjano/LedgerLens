@@ -128,8 +128,16 @@ python -m ledgerlens keys revoke NAME    # stops working on the next request
 The whole server in containers (Caddy for HTTPS, the MCP server, a loader that collects new filings daily, and Postgres) is in `deploy/`. Copy `deploy/env.example` to `deploy/.env`, fill it in, and run in that folder:
 
 ```
-docker compose up -d --build                     # start, or update to the code of this folder
-docker compose run --rm admin keys create NAME   # the owner's commands
+docker compose up -d --build                     # the first start
+docker compose run --rm admin keys create NAME   # the commands about keys
+docker compose exec loader python -m ledgerlens watch add JNJ && docker compose restart loader   # add a company and load it now
+```
+
+To update to new code, prepare the database before the running server is replaced, so that a failure leaves it as it is:
+
+```
+docker compose build && docker compose stop loader && docker compose run --rm admin \
+    && docker compose up -d && docker compose restart caddy && docker image prune -f
 ```
 
 Only Caddy's ports are open, and it passes on only `/mcp` and `/health`. Filings, originals and keys are in volumes that survive restarts and updates (`docker compose down -v` deletes them). On the owner's Mac with the real data (76,262 passages) the containers used about 420 MB idle and 450 MB after searching, besides the files the system keeps in memory.
